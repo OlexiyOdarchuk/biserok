@@ -75,6 +75,7 @@ impl Studio {
         (editor, sizing, curved): (crate::editor::Editor, Sizing, bool),
         path: Option<PathBuf>,
     ) {
+        self.selection.cancel();
         self.editor = editor;
         self.files.print = Default::default();
         self.sizing = sizing;

@@ -124,7 +124,7 @@ impl Studio {
                     match self.tool {
                         Tool::Draw | Tool::Erase => hits.push(point),
                         Tool::Pick => picked = self.editor.colors().get(&point).copied(),
-                        Tool::Pan => {}
+                        Tool::Pan | Tool::Select => {}
                     }
                 }
             }
@@ -170,6 +170,9 @@ impl Studio {
                     Color32::from_white_alpha(94),
                 );
             }
+        }
+        if self.tool == Tool::Select && !preview && !moving {
+            self.selection_canvas(&response, &painter, &layout, origin, step, radius);
         }
         if !hits.is_empty() {
             let color = (self.tool == Tool::Draw).then_some(self.color);

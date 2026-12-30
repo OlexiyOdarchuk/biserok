@@ -128,6 +128,36 @@ impl Editor {
         }
     }
 
+    pub fn apply_fragment(&mut self, edit: &crate::motif::Fragment) -> bool {
+        if self.previewing()
+            || edit
+                .remove
+                .iter()
+                .any(|(p, c)| self.colors().get(p) != Some(c))
+            || edit.insert.iter().any(|(p, c)| {
+                !self.points.contains(p)
+                    || (!edit.remove.contains_key(p)
+                        && self.colors().get(p).is_some_and(|old| old != c))
+            })
+        {
+            return false;
+        }
+        self.clear_suggestions();
+        self.ink.finish();
+        let mut changed = false;
+        for &p in edit.remove.keys().filter(|p| !edit.insert.contains_key(p)) {
+            changed |= self.ink.paint(p, None);
+        }
+        for (&p, &c) in &edit.insert {
+            changed |= self.ink.paint(p, Some(c));
+        }
+        self.ink.finish();
+        if changed {
+            self.revision += 1;
+        }
+        changed
+    }
+
     pub fn can_extend(&self) -> bool {
         if let (Grid::Loom(w, h), Grid::Loom(x, y)) = (&self.grid, &self.draft) {
             return x >= w && y >= h && (x > w || y > h) && *x <= 300 && *y <= 300;

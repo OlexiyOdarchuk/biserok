@@ -4,6 +4,7 @@ mod construction;
 mod files;
 mod recent;
 mod release;
+mod selection;
 mod sizing;
 mod theme;
 mod toolbar;
@@ -25,6 +26,7 @@ enum Tool {
     Erase,
     Pick,
     Pan,
+    Select,
 }
 
 pub(crate) struct Studio {
@@ -34,6 +36,7 @@ pub(crate) struct Studio {
     status: ReleaseState,
     sizing: Sizing,
     preview: Option<(Grid, BTreeSet<Point>)>,
+    selection: selection::Selection,
     tool: Tool,
     color: usize,
     curved: bool,
@@ -55,6 +58,7 @@ impl Studio {
             status: ReleaseState::Manual,
             sizing: Sizing::default(),
             preview: None,
+            selection: Default::default(),
             tool: Tool::Draw,
             color: 0,
             zoom: 1.,
@@ -79,7 +83,15 @@ impl Studio {
     }
     fn show(&mut self, ui: &mut Ui) {
         self.status.poll();
-        if !ui.ctx().egui_wants_keyboard_input() {
+        if self.selection.revision != self.editor.revision
+            || self.editor.previewing()
+            || self.tool != Tool::Select
+        {
+            self.selection.cancel();
+            self.selection.revision = self.editor.revision;
+        }
+        if !ui.ctx().egui_wants_keyboard_input() && !self.files.print_open {
+            self.selection_keys(ui);
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab)) {
                 ui.memory_mut(|memory| memory.move_focus(FocusDirection::None));
                 if self.editor.hints().is_empty() {
@@ -90,6 +102,7 @@ impl Studio {
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 self.editor.dismiss();
+                self.selection.cancel();
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Space)) {
                 self.editor.assist = true;
@@ -110,6 +123,14 @@ impl Studio {
             .show(ui, |ui| {
                 if self.editor.previewing() {
                     self.editor.dismiss();
+                } else if self.tool == Tool::Select {
+                    if self.selection.revision != self.editor.revision {
+                        self.selection.cancel();
+                        self.selection.revision = self.editor.revision;
+                    }
+                    Frame::NONE
+                        .inner_margin(Margin::symmetric(10, 6))
+                        .show(ui, |ui| self.selection_bar(ui));
                 } else if self.editor.assist {
                     Frame::NONE
                         .inner_margin(Margin::symmetric(10, 6))

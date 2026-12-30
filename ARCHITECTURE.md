@@ -104,3 +104,18 @@ the redo stack. A no-op stroke leaves it intact. Documents retain version 1.
 `app/recent.rs` persists up to eight unique paths in recent.json beside the
 recovery file. Only the window owning the recovery lock writes the list.
 Clearing history never removes a project.
+
+## Motifs
+
+`motif.rs` normalizes painted coordinates around the first occupied point in
+column order. Reflection and rotation transform offsets. Loom rotations are
+quarter turns. Mesh rotations are half turns because the axes use different
+units. Vertical copies use the next actual anchor beyond the previous height.
+Horizontal mesh copies use whole diamond pitches. Every destination must
+exist and may only replace its own source or an identical color.
+
+`app/selection.rs` handles selection gestures, preview and clipboard events.
+Only the current window retains the structured motif. System copy writes
+a plain text table. Pasting places a preview before committing. The editor
+checks source and destination again, then submits all changed points as
+one stroke independent of mirror drawing. Project format v1 is unchanged.

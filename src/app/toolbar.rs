@@ -182,6 +182,7 @@ impl Studio {
                         (Tool::Draw, "Олівець"),
                         (Tool::Erase, "Гумка"),
                         (Tool::Pick, "Піпетка"),
+                        (Tool::Select, "Виділити"),
                         (Tool::Pan, "Рука"),
                     ] {
                         if theme::tool(ui, tool, self.tool == tool, label).clicked() {

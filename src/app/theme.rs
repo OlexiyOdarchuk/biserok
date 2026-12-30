@@ -73,7 +73,7 @@ pub fn setup(ctx: &Context) {
 }
 
 pub fn tool(ui: &mut Ui, tool: Tool, selected: bool, label: &str) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 58.), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 49.), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, label));
     let p = ui.painter();
     let color = if selected { DARK } else { INK };
@@ -123,6 +123,13 @@ pub fn tool(ui: &mut Ui, tool: Tool, selected: bool, label: &str) -> Response {
             ]);
             line(&[(-1., -7.), (7., 1.)]);
             line(&[(2., -5.), (6., -9.), (9., -6.), (5., -2.)]);
+        }
+        Tool::Select => {
+            for x in [-1., 1.] {
+                for y in [-1., 1.] {
+                    line(&[(x * 3., y * 9.), (x * 9., y * 9.), (x * 9., y * 3.)]);
+                }
+            }
         }
         Tool::Pan => {
             for (dx, dy) in [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)] {

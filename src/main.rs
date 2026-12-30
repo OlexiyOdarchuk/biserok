@@ -4,6 +4,7 @@ mod app;
 mod completion;
 mod editor;
 mod layout;
+mod motif;
 mod pattern;
 mod print;
 mod project;
