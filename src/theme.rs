@@ -54,6 +54,7 @@ pub fn setup(ctx: &Context) {
         w.fg_stroke.color = DARK;
     }
     v.weak_text_color = Some(MUTED);
+    ctx.set_theme(Theme::Light);
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = vec2(8., 8.);
@@ -139,4 +140,29 @@ pub fn tool(ui: &mut Ui, tool: Tool, selected: bool, label: &str) -> Response {
         color,
     );
     response
+}
+
+#[test]
+fn late_system_theme_preserves_editor_palette() {
+    let ctx = Context::default();
+    ctx.run_ui(
+        RawInput {
+            system_theme: Some(Theme::Dark),
+            ..Default::default()
+        },
+        |_| {},
+    )
+    .textures_delta
+    .clear();
+    setup(&ctx);
+    ctx.run_ui(
+        RawInput {
+            system_theme: Some(Theme::Light),
+            ..Default::default()
+        },
+        |_| {},
+    )
+    .textures_delta
+    .clear();
+    assert_eq!(ctx.global_style().visuals.selection.bg_fill, BLUSH);
 }
