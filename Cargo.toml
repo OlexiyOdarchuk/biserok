@@ -17,3 +17,13 @@ undocumented_unsafe_blocks = "deny"
 
 [profile.release]
 strip = true
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+ring = "0.17"
+semver = "1"
+tempfile = "3"
+
+[dev-dependencies]
+ring = "0.17"
+semver = "1"

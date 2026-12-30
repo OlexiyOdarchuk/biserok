@@ -1,6 +1,8 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod pattern;
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+mod update;
 use eframe::egui::{self, *};
 use pattern::{Grid, HALF, Ink, Point, Tier};
 use std::collections::BTreeSet;
@@ -19,6 +21,10 @@ const COLORS: [Color32; 8] = [
 ];
 
 fn main() -> eframe::Result {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if update::windows::launch_cached() {
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_inner_size([1140., 720.])
@@ -40,7 +46,14 @@ fn main() -> eframe::Result {
                 s.spacing.button_padding = vec2(10., 6.);
                 s.spacing.interact_size.y = 28.;
             });
-            Ok(Box::new(Studio::new()))
+            let studio = Studio::new();
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            let studio = Studio {
+                updates: Some(update::windows::start(cc.egui_ctx.clone())),
+                status: "Перевірка оновлень…".into(),
+                ..studio
+            };
+            Ok(Box::new(studio))
         }),
     )
 }
@@ -148,6 +161,8 @@ impl Sizing {
 }
 
 struct Studio {
+    updates: Option<std::sync::mpsc::Receiver<String>>,
+    status: String,
     sizing: Sizing,
     grid: Grid,
     draft: Grid,
@@ -181,6 +196,8 @@ impl Studio {
             ink.colors.insert((x, y), c);
         }
         Self {
+            updates: None,
+            status: "Відкрити GitHub Releases".into(),
             sizing: Sizing {
                 mesh: Sample { x: 120, y: 90 },
                 loom: Sample { x: 15, y: 20 },
@@ -348,6 +365,19 @@ impl Studio {
         ui.small("Колесо змінює масштаб. Пробіл і перетягування рухають схему.");
     }
     fn show(&mut self, ui: &mut Ui) {
+        if let Some(updates) = &self.updates {
+            match updates.try_recv() {
+                Ok(status) => {
+                    self.status = status;
+                    self.updates = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.updates = None;
+                    self.status = "Перевірка недоступна".into();
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if !ui.ctx().egui_wants_keyboard_input() {
             if ui.input(|i| i.key_pressed(Key::Tab)) {
                 self.panels = !self.panels;
@@ -371,10 +401,15 @@ impl Studio {
                     .on_hover_text("Tab");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.hyperlink_to(
-                        "Релізи",
+                        format!("v{}", env!("CARGO_PKG_VERSION")),
                         "https://github.com/OlexiyOdarchuk/biserok/releases",
-                    );
-                    ui.small("Прототип · без збереження");
+                    )
+                    .on_hover_text(&self.status);
+                    if self.status.contains("готова") {
+                        ui.strong("Є оновлення").on_hover_text(&self.status);
+                    } else {
+                        ui.small("Прототип · без збереження");
+                    }
                 });
             });
         });

@@ -13,23 +13,23 @@ eframe supplies egui, window management and rendering. The prototype selects
 Glow and bundled fonts. The links feature opens the releases page on request.
 Cargo.lock pins the build.
 
+On Windows x64 ureq with rustls downloads release assets. ring verifies
+Ed25519 signatures and computes SHA-256. semver orders stable releases.
+tempfile creates private staging directories on the cache volume.
+
 ## Updates
 
-The portable prototype has no network client or self-replacement code.
-The proposed Windows channel uses a signed x64 MSIX and Windows App Installer.
-The template in `packaging/windows` is not an installable feed yet.
-
-For each stable release, render the template with an XML writer. TAG is a
-stable Cargo version without v, VERSION is the same version with a fourth
-component of zero, and PUBLISHER is the certificate subject. Match the package
-identity and architecture exactly. Keep signing keys outside Git. Publish the
-signed package, corresponding source and license with the descriptor in one
-GitHub release. Keep the descriptor URL stable and the package URL versioned.
-Verify GitHub redirects and content types on Windows before enabling the feed.
-If incompatible, host the descriptor at a stable HTTPS endpoint with the
-correct MIME type. Test installation, upgrade across two signed versions,
-offline startup, rejection of tampered packages and retention of user files.
-Only installations made through the descriptor are intended to auto-update.
+The portable executable checks the local cache before opening a window.
+Only signed higher stable versions are eligible. A worker requests
+BiserOK.version from the latest GitHub release, then BiserOK.sig and
+BiserOK.exe from the corresponding version tag. The signature covers
+the ASCII string `BiserOK-windows-x64 VERSION SHA256` plus LF, using lowercase
+hex for the digest. The executable is limited to 128 MiB. A successful
+verification permits a directory rename into LOCALAPPDATA/BiserOK/versions.
+The next launch verifies again before spawning. The original binary stays
+intact. If a download fails or the cache is unreadable, editing still works.
+Local accounts with write access to the installation are outside this trust
+boundary. This signature does not provide Windows Authenticode reputation.
 
 ## Sample sizing
 
