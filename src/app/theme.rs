@@ -1,6 +1,17 @@
 use super::Tool;
 use eframe::egui::*;
 
+pub(super) const COLORS: [Color32; 8] = [
+    WINE,
+    Color32::from_rgb(222, 63, 53),
+    Color32::from_rgb(233, 168, 59),
+    Color32::from_rgb(40, 115, 92),
+    Color32::from_rgb(54, 100, 164),
+    Color32::from_rgb(117, 78, 137),
+    Color32::from_rgb(42, 37, 42),
+    Color32::WHITE,
+];
+
 pub const WINE: Color32 = Color32::from_rgb(150, 52, 81);
 pub const DARK: Color32 = Color32::from_rgb(103, 23, 50);
 pub const PAPER: Color32 = Color32::from_rgb(246, 243, 239);
@@ -17,11 +28,11 @@ pub fn setup(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
         "noto".into(),
-        FontData::from_static(include_bytes!("../assets/fonts/NotoSans-Regular.ttf")).into(),
+        FontData::from_static(include_bytes!("../../assets/fonts/NotoSans-Regular.ttf")).into(),
     );
     fonts.font_data.insert(
         "bold".into(),
-        FontData::from_static(include_bytes!("../assets/fonts/NotoSans-Bold.ttf")).into(),
+        FontData::from_static(include_bytes!("../../assets/fonts/NotoSans-Bold.ttf")).into(),
     );
     fonts
         .families

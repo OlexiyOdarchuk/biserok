@@ -100,7 +100,7 @@ fn check() -> Result<Option<String>> {
     Ok(Some(version))
 }
 
-pub fn start(ctx: eframe::egui::Context) -> crate::UpdateWorker {
+pub fn start(ctx: eframe::egui::Context) -> crate::app::UpdateWorker {
     let (tx, rx) = std::sync::mpsc::channel();
     let _worker = std::thread::Builder::new()
         .name("updates".into())
