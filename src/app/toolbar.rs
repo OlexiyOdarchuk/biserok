@@ -104,8 +104,13 @@ impl Studio {
                         .on_hover_text(self.status.hint());
                         if matches!(self.status, ReleaseState::Ready(_)) {
                             ui.strong("Є оновлення").on_hover_text(self.status.hint());
-                        } else {
-                            ui.small(self.file_status());
+                        }
+                        ui.small(self.file_status());
+                        if self.dirty() {
+                            let (rect, response) =
+                                ui.allocate_exact_size(Vec2::splat(9.), Sense::hover());
+                            ui.painter().circle_filled(rect.center(), 3.5, WINE);
+                            response.on_hover_text("Є незбережені зміни");
                         }
                     });
                 });
