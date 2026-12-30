@@ -26,8 +26,12 @@ impl Recent {
         self.persist()
     }
     pub(super) fn clear(&mut self) -> io::Result<()> {
-        self.paths.clear();
-        self.persist()
+        let previous = std::mem::take(&mut self.paths);
+        if let Err(e) = self.persist() {
+            self.paths = previous;
+            return Err(e);
+        }
+        Ok(())
     }
     fn persist(&self) -> io::Result<()> {
         if let Some(path) = &self.file {
@@ -40,6 +44,17 @@ impl Recent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_clear_can_be_retried() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut recent = Recent {
+            file: Some(dir.path().to_owned()),
+            paths: vec![PathBuf::from("A.biser")],
+        };
+        assert!(recent.clear().is_err());
+        assert_eq!(recent.paths.len(), 1);
+        Ok(())
+    }
     #[test]
     fn recent_paths_survive_restart_and_clear() -> io::Result<()> {
         let d = tempfile::tempdir()?;

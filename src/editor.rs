@@ -114,8 +114,9 @@ impl Editor {
         let width = self.grid.bounds().0;
         for p in hits {
             if self.points.contains(&p) {
-                self.revision += 1;
-                self.ink.stroke(p, color, width, self.mirror);
+                if self.ink.stroke(p, color, width, self.mirror) {
+                    self.revision += 1;
+                }
                 if nearest == Some(p) && color.is_some() {
                     self.pending = Some(p);
                 }
@@ -214,6 +215,15 @@ impl Editor {
 mod tests {
     use super::*;
 
+    #[test]
+    fn same_color_keeps_saved_revision() {
+        let mut e = Editor::demo();
+        let rev = e.revision;
+        let c = e.colors().get(&(0, 3)).copied();
+        e.stroke([(0, 3)], c, None);
+        e.finish_stroke();
+        assert_eq!(e.revision, rev);
+    }
     #[test]
     fn loom_history_preserves_order_and_branches() {
         let mut e = Editor::demo();

@@ -93,13 +93,17 @@ pub struct Ink {
     future: Vec<Change>,
 }
 impl Ink {
-    pub fn stroke(&mut self, p: Point, color: Option<usize>, width: i32, mirror: bool) {
-        self.paint(p, color);
+    pub fn stroke(&mut self, p: Point, color: Option<usize>, width: i32, mirror: bool) -> bool {
+        let mut changed = self.paint(p, color);
         if mirror {
-            self.paint((width - p.0, p.1), color);
+            changed |= self.paint((width - p.0, p.1), color);
         }
+        changed
     }
-    pub fn paint(&mut self, p: Point, color: Option<usize>) {
+    pub fn paint(&mut self, p: Point, color: Option<usize>) -> bool {
+        if self.colors.get(&p).copied() == color {
+            return false;
+        }
         self.current
             .entry(p)
             .or_insert_with(|| self.colors.get(&p).copied());
@@ -108,6 +112,7 @@ impl Ink {
         } else {
             self.colors.remove(&p);
         }
+        true
     }
     pub fn finish(&mut self) {
         self.current
