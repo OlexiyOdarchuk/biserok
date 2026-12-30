@@ -1,14 +1,14 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod pattern;
+mod theme;
+use theme::*;
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 mod update;
 use eframe::egui::{self, *};
 use pattern::{Grid, HALF, Ink, Point, Tier};
 use std::collections::BTreeSet;
 
-const WINE: Color32 = Color32::from_rgb(135, 34, 62);
-const PAPER: Color32 = Color32::from_rgb(249, 247, 242);
 const COLORS: [Color32; 8] = [
     WINE,
     Color32::from_rgb(222, 63, 53),
@@ -25,8 +25,13 @@ fn main() -> eframe::Result {
     if update::windows::launch_cached() {
         return Ok(());
     }
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/brand/biser-ok.png"))
+        .map_err(|e| eframe::Error::AppCreation(Box::new(e)))?;
+    let logo =
+        ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
+            .with_icon(icon)
             .with_inner_size([1140., 720.])
             .with_min_inner_size([760., 460.]),
         ..Default::default()
@@ -35,23 +40,18 @@ fn main() -> eframe::Result {
         "Бісер ОК · Прототип",
         options,
         Box::new(|cc| {
-            let mut visuals = Visuals::light();
-            visuals.panel_fill = Color32::WHITE;
-            visuals.selection.bg_fill = WINE;
-            visuals.selection.stroke = Stroke::new(1., Color32::WHITE);
-            visuals.override_text_color = None;
-            cc.egui_ctx.set_visuals(visuals);
-            cc.egui_ctx.global_style_mut(|s| {
-                s.spacing.item_spacing = vec2(8., 8.);
-                s.spacing.button_padding = vec2(10., 6.);
-                s.spacing.interact_size.y = 28.;
-            });
-            let studio = Studio::new();
+            theme::setup(&cc.egui_ctx);
             #[cfg(all(windows, target_arch = "x86_64"))]
+            let worker = Some(update::windows::start(cc.egui_ctx.clone()));
+            #[cfg(not(all(windows, target_arch = "x86_64")))]
+            let worker = None;
             let studio = Studio {
-                updates: Some(update::windows::start(cc.egui_ctx.clone())),
-                status: "Перевірка оновлень…".into(),
-                ..studio
+                logo: Some(
+                    cc.egui_ctx
+                        .load_texture("biser-ok", logo, TextureOptions::LINEAR),
+                ),
+                status: worker.map_or(ReleaseState::Manual, ReleaseState::Checking),
+                ..Studio::new()
             };
             Ok(Box::new(studio))
         }),
@@ -160,9 +160,43 @@ impl Sizing {
     }
 }
 
+type UpdateWorker = std::sync::mpsc::Receiver<Result<Option<String>, String>>;
+enum ReleaseState {
+    Manual,
+    Checking(UpdateWorker),
+    Ready(String),
+    Current,
+    Unavailable,
+}
+
+impl ReleaseState {
+    fn poll(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        if let Self::Checking(worker) = self {
+            *self = match worker.try_recv() {
+                Ok(Ok(Some(version))) => Self::Ready(version),
+                Ok(Ok(None)) => Self::Current,
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => Self::Unavailable,
+                Err(TryRecvError::Empty) => return,
+            }
+        }
+    }
+    fn hint(&self) -> String {
+        match self {
+            Self::Manual => "Відкрити GitHub Releases".into(),
+            Self::Checking(_) => "Перевірка оновлень…".into(),
+            Self::Ready(version) => format!(
+                "Версія {version} готова. Відкрийте програму знову після завершення роботи."
+            ),
+            Self::Current => "Встановлено актуальну версію".into(),
+            Self::Unavailable => "Оновлення недоступне. Можна працювати далі.".into(),
+        }
+    }
+}
+
 struct Studio {
-    updates: Option<std::sync::mpsc::Receiver<String>>,
-    status: String,
+    logo: Option<TextureHandle>,
+    status: ReleaseState,
     sizing: Sizing,
     grid: Grid,
     draft: Grid,
@@ -196,8 +230,8 @@ impl Studio {
             ink.colors.insert((x, y), c);
         }
         Self {
-            updates: None,
-            status: "Відкрити GitHub Releases".into(),
+            logo: None,
+            status: ReleaseState::Manual,
             sizing: Sizing {
                 mesh: Sample { x: 120, y: 90 },
                 loom: Sample { x: 15, y: 20 },
@@ -238,7 +272,9 @@ impl Studio {
             for (i, c) in COLORS.iter().enumerate() {
                 let n = self.ink.colors.values().filter(|&&v| v == i).count();
                 ui.horizontal(|ui| {
-                    ui.colored_label(*c, "●");
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(19.), Sense::hover());
+                    ui.painter()
+                        .circle(rect.center(), 8., *c, Stroke::new(1., LINE));
                     ui.monospace(format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b()));
                     ui.label(format!("{n} шт."));
                 });
@@ -249,7 +285,8 @@ impl Studio {
             ));
             return;
         }
-        ui.heading("Конструкція");
+        ui.add_space(4.);
+        ui.label(bold("Конструкція", 17.));
         ui.horizontal(|ui| {
             if ui
                 .selectable_label(matches!(self.draft, Grid::Tiers(..)), "Силянка")
@@ -284,48 +321,60 @@ impl Studio {
             }
         });
         if let Grid::Tiers(_, rows) = &mut self.draft {
-            if ui.button("Зразок 5×5 → 7×7 → 9×9").clicked() {
+            if ui.button("Зразок   5×5  /  7×7  /  9×9").clicked() {
                 *rows = vec![Tier::new(5, 0), Tier::new(7, 3), Tier::new(9, 0)];
             }
             let mut remove = None;
             let can_remove = rows.len() > 1;
-            for (i, tier) in rows.iter_mut().enumerate() {
-                if i > 0 {
-                    ui.horizontal(|ui| {
-                        ui.label("Перехід вниз");
-                        ui.add(
-                            DragValue::new(&mut tier.bridge)
-                                .range(0..=100)
-                                .suffix(" біс."),
-                        );
-                    })
-                    .response
-                    .on_hover_text("Додаткові бісерини між вершинами. 0 означає спільну вершину.");
-                }
-                ui.horizontal(|ui| {
-                    ui.strong(format!("Ярус {}", i + 1));
-                    ComboBox::from_id_salt(("size", i))
-                        .width(70.)
-                        .selected_text(format!("{0}×{0}", tier.size))
-                        .show_ui(ui, |ui| {
-                            for n in (3..=19).step_by(2) {
-                                ui.selectable_value(&mut tier.size, n, format!("{n}×{n}"));
-                            }
-                        });
-                    if can_remove
-                        && ui
-                            .small_button("×")
-                            .on_hover_text("Видалити ярус")
-                            .clicked()
-                    {
-                        remove = Some(i);
+            ui.add_space(3.);
+            egui::Grid::new("tiers")
+                .min_col_width(18.)
+                .spacing([8., 6.])
+                .show(ui, |ui| {
+                    for (title, hint) in [
+                        ("Ярус", "Порядок згори вниз"),
+                        ("Ромб", "Розмір на сітці"),
+                        ("Бік", "Бісерин на стороні разом із вершинами"),
+                        (
+                            "Перехід",
+                            "Додаткові бісерини перед ярусом. 0 означає спільну вершину.",
+                        ),
+                    ] {
+                        ui.label(RichText::new(title).size(12.).color(MUTED))
+                            .on_hover_text(hint);
+                    }
+                    ui.end_row();
+                    for (i, tier) in rows.iter_mut().enumerate() {
+                        ui.label(bold(&(i + 1).to_string(), 14.));
+                        ComboBox::from_id_salt(("size", i))
+                            .width(70.)
+                            .selected_text(format!("{0}×{0}", tier.size))
+                            .show_ui(ui, |ui| {
+                                for n in (3..=19).step_by(2) {
+                                    ui.selectable_value(&mut tier.size, n, format!("{n}×{n}"));
+                                }
+                            });
+                        ui.label((tier.size / 2 + 1).to_string())
+                            .on_hover_text("Бісерин на стороні разом із вершинами");
+                        if i == 0 {
+                            ui.weak("—");
+                        } else {
+                            ui.add(DragValue::new(&mut tier.bridge).range(0..=100))
+                                .on_hover_text(
+                                    "Кількість бісерин у вертикальній низці перед цим ярусом",
+                                );
+                        }
+                        if can_remove
+                            && ui
+                                .small_button("×")
+                                .on_hover_text("Видалити ярус")
+                                .clicked()
+                        {
+                            remove = Some(i);
+                        }
+                        ui.end_row();
                     }
                 });
-                ui.small(format!(
-                    "Бісерин на стороні з вершинами — {}",
-                    tier.size / 2 + 1
-                ));
-            }
             if let Some(i) = remove {
                 rows.remove(i);
                 if let Some(t) = rows.first_mut() {
@@ -342,42 +391,40 @@ impl Studio {
         ui.collapsing("Розмір за зразком", |ui| {
             self.sizing.show(ui, &mut self.draft)
         });
-        if self.draft != self.grid {
-            ui.colored_label(WINE, "Попередній перегляд");
-            if ui.button("Повернутися до малюнка").clicked() {
-                self.draft = self.grid.clone();
-            }
+        if self.draft != self.grid && ui.button("Повернутися до малюнка").clicked()
+        {
+            self.draft.clone_from(&self.grid);
         }
-        ui.small("Створення нової сітки очистить малюнок.");
-        if ui.button("Створити порожню сітку").clicked() {
+        ui.label(
+            RichText::new("Нова сітка очистить малюнок")
+                .size(12.)
+                .color(MUTED),
+        );
+        if ui
+            .add_sized(
+                [ui.available_width(), 36.],
+                Button::new(bold("Створити порожню сітку", 14.).color(Color32::WHITE))
+                    .fill(WINE)
+                    .corner_radius(8.),
+            )
+            .clicked()
+        {
             self.grid = self.draft.clone();
             self.points = self.grid.points();
             self.ink = Ink::default();
             self.fit();
         }
         ui.separator();
-        ui.label("На полотні");
+
         ui.strong(format!(
-            "{} із {} бісерин",
+            "Зафарбовано {} із {}",
             self.ink.colors.len(),
             self.points.len()
         ));
-        ui.small("Колесо змінює масштаб. Пробіл і перетягування рухають схему.");
+        ui.small("Колесо — масштаб. Пробіл і перетягування — рух схеми.");
     }
     fn show(&mut self, ui: &mut Ui) {
-        if let Some(updates) = &self.updates {
-            match updates.try_recv() {
-                Ok(status) => {
-                    self.status = status;
-                    self.updates = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.updates = None;
-                    self.status = "Перевірка недоступна".into();
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            }
-        }
+        self.status.poll();
         if !ui.ctx().egui_wants_keyboard_input() {
             if ui.input(|i| i.key_pressed(Key::Tab)) {
                 self.panels = !self.panels;
@@ -386,80 +433,117 @@ impl Studio {
                 self.ink.undo();
             }
         }
-        Panel::top("header").exact_size(50.).show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                ui.label(RichText::new("Бісер ОК").strong().size(21.).color(WINE));
-                ui.separator();
-                ui.label(match self.grid {
-                    Grid::Tiers(..) => "Силянка",
-                    Grid::Loom(..) => "Гердан",
-                });
-                if ui.button("Скасувати").on_hover_text("Ctrl+Z").clicked() {
-                    self.ink.undo();
-                }
-                ui.toggle_value(&mut self.panels, "Панелі")
-                    .on_hover_text("Tab");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.hyperlink_to(
-                        format!("v{}", env!("CARGO_PKG_VERSION")),
-                        "https://github.com/OlexiyOdarchuk/biserok/releases",
-                    )
-                    .on_hover_text(&self.status);
-                    if self.status.contains("готова") {
-                        ui.strong("Є оновлення").on_hover_text(&self.status);
-                    } else {
-                        ui.small("Прототип · без збереження");
+        Panel::top("header")
+            .exact_size(60.)
+            .frame(
+                Frame::NONE
+                    .fill(Color32::WHITE)
+                    .inner_margin(Margin::symmetric(16, 0)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    if let Some(logo) = &self.logo {
+                        ui.image((logo.id(), Vec2::splat(34.)));
                     }
-                });
-            });
-        });
-        Panel::bottom("palette").exact_size(54.).show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                ui.strong("Палітра");
-                for (i, c) in COLORS.iter().enumerate() {
-                    let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.), Sense::click());
-                    let p = ui.painter();
-                    p.circle(rect.center(), 11., *c, Stroke::new(1., Color32::LIGHT_GRAY));
-                    if self.color == i || response.hovered() {
-                        p.circle_stroke(rect.center(), 14., Stroke::new(2., WINE));
+                    ui.label(bold("Бісер ОК", 20.).color(DARK));
+                    ui.separator();
+                    ui.label(match self.draft {
+                        Grid::Tiers(..) => "Силянка",
+                        Grid::Loom(..) => "Гердан",
+                    });
+                    if ui.button("Скасувати").on_hover_text("Ctrl+Z").clicked() {
+                        self.ink.undo();
                     }
-                    if response.clicked() {
-                        self.color = i;
-                        self.tool = Tool::Draw;
-                    }
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Підігнати").clicked() {
-                        self.fit();
-                    }
-                    if ui.button("+").clicked() {
-                        self.zoom_by(1.2, Vec2::ZERO);
-                    }
-                    ui.monospace(format!("{:.0}%", self.zoom * 100.));
-                    if ui.button("−").clicked() {
-                        self.zoom_by(1. / 1.2, Vec2::ZERO);
-                    }
+                    ui.toggle_value(&mut self.panels, "Панелі")
+                        .on_hover_text("Tab");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.hyperlink_to(
+                            format!("v{}", env!("CARGO_PKG_VERSION")),
+                            "https://github.com/OlexiyOdarchuk/biserok/releases",
+                        )
+                        .on_hover_text(self.status.hint());
+                        if matches!(self.status, ReleaseState::Ready(_)) {
+                            ui.strong("Є оновлення").on_hover_text(self.status.hint());
+                        } else {
+                            ui.small("Прототип · без збереження");
+                        }
+                    });
                 });
             });
-        });
+        Panel::bottom("palette")
+            .exact_size(64.)
+            .frame(
+                Frame::NONE
+                    .fill(Color32::WHITE)
+                    .inner_margin(Margin::symmetric(16, 0)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label(bold("Палітра", 14.));
+                    for (i, c) in COLORS.iter().enumerate() {
+                        let (rect, response) =
+                            ui.allocate_exact_size(Vec2::splat(32.), Sense::click());
+                        let p = ui.painter();
+                        p.circle(
+                            rect.center(),
+                            12.,
+                            *c,
+                            Stroke::new(1., Color32::from_black_alpha(40)),
+                        );
+                        p.circle_filled(rect.center(), 3., Color32::from_black_alpha(56));
+                        p.circle_filled(
+                            rect.center() - vec2(4., 5.),
+                            2.,
+                            Color32::from_white_alpha(100),
+                        );
+                        if self.color == i || response.hovered() {
+                            p.circle_stroke(rect.center(), 16., Stroke::new(2., WINE));
+                        }
+                        if response.clicked() {
+                            self.color = i;
+                            self.tool = Tool::Draw;
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Підігнати").clicked() {
+                            self.fit();
+                        }
+                        if ui.button("+").clicked() {
+                            self.zoom_by(1.2, Vec2::ZERO);
+                        }
+                        ui.monospace(format!("{:.0}%", self.zoom * 100.));
+                        if ui.button("−").clicked() {
+                            self.zoom_by(1. / 1.2, Vec2::ZERO);
+                        }
+                    });
+                });
+            });
         if self.panels {
-            Panel::left("tools").exact_size(104.).show(ui, |ui| {
-                ui.add_space(8.);
-                for (tool, label) in [
-                    (Tool::Draw, "Олівець"),
-                    (Tool::Erase, "Гумка"),
-                    (Tool::Pick, "Піпетка"),
-                    (Tool::Pan, "Рука"),
-                ] {
-                    ui.selectable_value(&mut self.tool, tool, label);
-                }
-                ui.separator();
-                ui.checkbox(&mut self.mirror, "Дзеркало")
-                    .on_hover_text("Повторювати штрих симетрично зліва й справа");
-            });
-            Panel::right("sidebar").exact_size(255.).show(ui, |ui| {
-                ScrollArea::vertical().show(ui, |ui| self.settings(ui));
-            });
+            Panel::left("tools")
+                .exact_size(96.)
+                .frame(Frame::NONE.fill(Color32::WHITE).inner_margin(8))
+                .show(ui, |ui| {
+                    ui.add_space(8.);
+                    for (tool, label) in [
+                        (Tool::Draw, "Олівець"),
+                        (Tool::Erase, "Гумка"),
+                        (Tool::Pick, "Піпетка"),
+                        (Tool::Pan, "Рука"),
+                    ] {
+                        if theme::tool(ui, tool, self.tool == tool, label).clicked() {
+                            self.tool = tool;
+                        }
+                    }
+                    ui.separator();
+                    ui.toggle_value(&mut self.mirror, RichText::new("Дзеркало").size(12.))
+                        .on_hover_text("Повторювати штрих симетрично зліва й справа");
+                });
+            Panel::right("sidebar")
+                .exact_size(282.)
+                .frame(Frame::NONE.fill(Color32::WHITE).inner_margin(14))
+                .show(ui, |ui| {
+                    ScrollArea::vertical().show(ui, |ui| self.settings(ui));
+                });
         }
         CentralPanel::default()
             .frame(Frame::NONE.fill(PAPER))
@@ -566,7 +650,12 @@ impl Studio {
                 ),
             );
             if radius > 5. && color.is_some() {
-                painter.circle_filled(pos, radius * 0.22, Color32::from_black_alpha(48));
+                painter.circle_filled(pos, radius * 0.23, Color32::from_black_alpha(64));
+                painter.circle_filled(
+                    pos - vec2(0.32, 0.43) * radius,
+                    radius * 0.16,
+                    Color32::from_white_alpha(94),
+                );
             }
         }
         if let Some(i) = picked {
@@ -590,6 +679,7 @@ impl eframe::App for Studio {
 fn laptop_layout_renders_beads_and_accepts_a_click() {
     let mut studio = Studio::new();
     let ctx = Context::default();
+    theme::setup(&ctx);
     let mut frame = |events| {
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 576.))),
@@ -627,4 +717,22 @@ fn laptop_layout_renders_beads_and_accepts_a_click() {
     studio.ink.undo();
     assert_ne!(edited, studio.ink.colors);
     assert_eq!(studio.ink.colors, Studio::new().ink.colors);
+}
+
+#[test]
+fn update_state_handles_slow_and_disconnected_worker() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut status = ReleaseState::Checking(rx);
+    status.poll();
+    assert!(matches!(status, ReleaseState::Checking(_)));
+    drop(tx);
+    status.poll();
+    assert!(matches!(status, ReleaseState::Unavailable));
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut status = ReleaseState::Checking(rx);
+    assert!(tx.send(Ok(Some(String::from("1.2.3")))).is_ok());
+    status.poll();
+    status.poll();
+    assert!(matches!(status,ReleaseState::Ready(ref v) if v=="1.2.3"));
 }

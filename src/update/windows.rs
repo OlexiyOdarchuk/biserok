@@ -100,18 +100,12 @@ fn check() -> Result<Option<String>> {
     Ok(Some(version))
 }
 
-pub fn start(ctx: eframe::egui::Context) -> std::sync::mpsc::Receiver<String> {
+pub fn start(ctx: eframe::egui::Context) -> crate::UpdateWorker {
     let (tx, rx) = std::sync::mpsc::channel();
     let _worker = std::thread::Builder::new()
         .name("updates".into())
         .spawn(move || {
-            let status = match check() {
-                Ok(Some(version)) => format!(
-                    "Версія {version} готова. Відкрийте програму знову після завершення роботи."
-                ),
-                Ok(None) => "Встановлено актуальну версію".to_owned(),
-                Err(_) => "Оновлення недоступне. Можна працювати далі.".to_owned(),
-            };
+            let status = check().map_err(|error| error.to_string());
             let _ = tx.send(status);
             ctx.request_repaint();
         });

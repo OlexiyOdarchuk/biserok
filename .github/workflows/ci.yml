@@ -38,6 +38,7 @@ jobs:
           path: |
             target/release/biser_ok.exe
             LICENSE
+            assets/fonts/OFL.txt
             README.md
           if-no-files-found: error
           retention-days: 14

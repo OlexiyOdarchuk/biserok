@@ -37,3 +37,11 @@ The prototype sizes a new grid using measured pitches in tenths of a millimeter.
 Mesh length follows columns, loom length follows rows. Add the clasp once on
 that axis. The UI offers whole counts on either side of the target, subject
 to the prototype grid limits. It does not resize an existing painting.
+
+## Desktop appearance
+
+The theme uses bundled Noto Sans Regular and Bold for consistent Ukrainian
+text. The window and header share the PNG generated from the original SVG.
+The winresource build dependency embeds the multi-resolution ICO in Windows
+executables. The build uses the checked-in images. To regenerate them, run
+`assets/brand/render.sh` with librsvg and icoutils installed.
