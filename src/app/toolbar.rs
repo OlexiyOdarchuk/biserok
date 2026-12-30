@@ -15,6 +15,8 @@ impl Studio {
                 let title = match h.kind {
                     Kind::Right => "Повтор вправо",
                     Kind::Left => "Повтор вліво",
+                    Kind::Down => "Повтор вниз",
+                    Kind::Up => "Повтор вгору",
                     Kind::Mirror => "Симетрія",
                 };
                 ui.label(
@@ -93,6 +95,13 @@ impl Studio {
                     });
                     if ui.button("Скасувати").on_hover_text("Ctrl+Z").clicked() {
                         self.editor.undo();
+                    }
+                    if ui
+                        .button("Повернути")
+                        .on_hover_text("Ctrl+Y або Ctrl+Shift+Z")
+                        .clicked()
+                    {
+                        self.editor.redo();
                     }
                     ui.toggle_value(&mut self.panels, "Панелі")
                         .on_hover_text("Tab");

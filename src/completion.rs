@@ -7,6 +7,8 @@ type Colors = BTreeMap<Point, usize>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
     Left,
+    Down,
+    Up,
     Right,
     Mirror,
 }
@@ -33,16 +35,29 @@ pub fn suggest(points: &BTreeSet<Point>, colors: &Colors, width: i32, anchor: Po
     if !colors.contains_key(&anchor) {
         return choices;
     }
-    let mut row: Vec<_> = points
-        .iter()
-        .copied()
-        .filter(|&(_, y)| y == anchor.1)
-        .collect();
-    for kind in [Kind::Right, Kind::Left] {
-        if let Some(hint) = repeat(points, colors, &row, anchor, kind) {
-            choices.push(hint);
+    for (vertical, kinds) in [
+        (false, [Kind::Right, Kind::Left]),
+        (true, [Kind::Down, Kind::Up]),
+    ] {
+        let mut row: Vec<_> = points
+            .iter()
+            .copied()
+            .filter(|&(x, y)| {
+                if vertical {
+                    x == anchor.0
+                } else {
+                    y == anchor.1
+                }
+            })
+            .collect();
+        for kind in kinds {
+            if let Some(hint) = repeat(points, colors, &row, anchor, kind)
+                && !choices.iter().any(|h: &Hint| h.colors == hint.colors)
+            {
+                choices.push(hint);
+            }
+            row.reverse();
         }
-        row.reverse();
     }
     // Fill missing partners in either half, even when the last bead is on the axis.
     let mut reflected = Colors::new();
@@ -98,16 +113,24 @@ fn repeat(
         next = Some(p);
     }
     // Extend the tile to other rows only when the same translation aligns both copies.
-    let dx = anchor.0 - past.get(end - period - 1)?.0;
+    let vertical = matches!(kind, Kind::Up | Kind::Down);
+    let axis = |(x, y): Point| if vertical { y } else { x };
+    let shift = |(x, y): Point, d| if vertical { (x, y + d) } else { (x + d, y) };
+    let delta = axis(anchor) - axis(*past.get(end - period - 1)?);
     let tile = past.get(end - period..)?;
-    if tile.iter().zip(future).all(|(a, b)| a.0 + dx == b.0) {
-        for (&(x, y), &color) in colors {
-            let offset = (anchor.0 - x) * dx.signum();
-            if y == anchor.1 || !(0..dx.abs()).contains(&offset) {
+    if tile.iter().zip(future).all(|(&a, &b)| shift(a, delta) == b) {
+        for (&p, &color) in colors {
+            let offset = (axis(anchor) - axis(p)) * delta.signum();
+            let same_line = if vertical {
+                p.0 == anchor.0
+            } else {
+                p.1 == anchor.1
+            };
+            if same_line || !(0..delta.abs()).contains(&offset) {
                 continue;
             }
-            let target = (x + dx, y);
-            if colors.get(&(x - dx, y)) == Some(&color)
+            let target = shift(p, delta);
+            if colors.get(&shift(p, -delta)) == Some(&color)
                 && points.contains(&target)
                 && !colors.contains_key(&target)
             {
@@ -134,6 +157,27 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn repeats_vertically_without_overwriting() {
+        let p = Grid::Loom(1, 8).points();
+        let colors = Colors::from([
+            ((0, 2), 1),
+            ((0, 3), 2),
+            ((0, 4), 1),
+            ((0, 5), 2),
+            ((0, 7), 3),
+        ]);
+        let down = suggest(&p, &colors, 0, (0, 5));
+        assert_eq!(down[0].kind, Kind::Down);
+        assert_eq!(down[0].colors, Colors::from([((0, 6), 1)]));
+        let up = suggest(&p, &colors, 0, (0, 2));
+        assert_eq!(up[0].kind, Kind::Up);
+        assert_eq!(up[0].colors, Colors::from([((0, 0), 1), ((0, 1), 2)]));
+        let p = Grid::uniform(1, 3, 3).points();
+        let colors = Colors::from([((HALF, 0), 1), ((HALF, 4), 1), ((HALF, 8), 1)]);
+        let h = suggest(&p, &colors, 2 * HALF, (HALF, 8));
+        assert_eq!(h[0].colors, Colors::from([((HALF, 12), 1)]));
+    }
     #[test]
     fn repeats_both_ways_and_keeps_existing_colors() {
         let grid = Grid::Loom(9, 1);
@@ -189,7 +233,7 @@ mod tests {
         assert_eq!(ink.colors, original);
         h[0].apply(&mut ink);
         assert_eq!(ink.colors.len(), 7);
-        ink.undo();
+        ink.undo(&mut Grid::Loom(9, 1));
         assert_eq!(ink.colors, original);
     }
     #[test]

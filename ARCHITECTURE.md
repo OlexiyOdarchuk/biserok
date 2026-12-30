@@ -85,7 +85,7 @@ executables. The build uses the checked-in images. To regenerate them, run
 
 ## Pattern completion
 
-After a stroke, search the ordered bead positions on the final row in both
+After a stroke, search the ordered bead positions on the final row and column in both
 directions. The shortest repeated suffix predicts the next colors. For a
 constant translation, include matching pairs from other rows at valid
 destinations. Reflection is an alternative across the vertical center line.
@@ -96,5 +96,11 @@ transient. Only the accepted changes enter history as one stroke.
 
 `layout.rs` maps the same lattice to a plane or circular sector for both
 drawing and picking. Curvature is illustrative. An appended tier preserves
-the old lattice as a prefix. The editor stores the previous grid at the
-corresponding stroke history depth so undo can restore it in order.
+the old lattice as a prefix. Loom growth keeps the top-left origin and accepts only nondecreasing dimensions.
+A single command history interleaves color deltas with grid replacements.
+Undo and redo swap the stored values with the active ones. A new edit clears
+the redo stack. A no-op stroke leaves it intact. Documents retain version 1.
+
+`app/recent.rs` persists up to eight unique paths in recent.json beside the
+recovery file. Only the window owning the recovery lock writes the list.
+Clearing history never removes a project.

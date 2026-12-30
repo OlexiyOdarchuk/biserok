@@ -80,24 +80,30 @@ impl Grid {
     }
 }
 
+enum Change {
+    Paint(Stroke),
+    Extend(Grid),
+}
 type Stroke = BTreeMap<Point, Option<usize>>;
 #[derive(Default)]
 pub struct Ink {
     pub colors: BTreeMap<Point, usize>,
     current: Stroke,
-    history: Vec<Stroke>,
+    history: Vec<Change>,
+    future: Vec<Change>,
 }
 impl Ink {
-    pub fn history_len(&self) -> usize {
-        self.history.len()
-    }
-    pub fn stroke(&mut self, p: Point, color: Option<usize>, width: i32, mirror: bool) {
-        self.paint(p, color);
+    pub fn stroke(&mut self, p: Point, color: Option<usize>, width: i32, mirror: bool) -> bool {
+        let mut changed = self.paint(p, color);
         if mirror {
-            self.paint((width - p.0, p.1), color);
+            changed |= self.paint((width - p.0, p.1), color);
         }
+        changed
     }
-    pub fn paint(&mut self, p: Point, color: Option<usize>) {
+    pub fn paint(&mut self, p: Point, color: Option<usize>) -> bool {
+        if self.colors.get(&p).copied() == color {
+            return false;
+        }
         self.current
             .entry(p)
             .or_insert_with(|| self.colors.get(&p).copied());
@@ -106,20 +112,53 @@ impl Ink {
         } else {
             self.colors.remove(&p);
         }
+        true
     }
     pub fn finish(&mut self) {
+        self.current
+            .retain(|p, old| self.colors.get(p).copied() != *old);
         if !self.current.is_empty() {
-            self.history.push(std::mem::take(&mut self.current));
+            self.future.clear();
+            self.history
+                .push(Change::Paint(std::mem::take(&mut self.current)));
         }
     }
-    pub fn undo(&mut self) {
+    pub fn record_extension(&mut self, previous: Grid) {
         self.finish();
-        if let Some(stroke) = self.history.pop() {
-            for (p, c) in stroke {
-                self.paint(p, c);
+        self.future.clear();
+        self.history.push(Change::Extend(previous));
+    }
+    pub fn undo(&mut self, grid: &mut Grid) -> bool {
+        self.finish();
+        Self::exchange(&mut self.colors, grid, &mut self.history, &mut self.future)
+    }
+    pub fn redo(&mut self, grid: &mut Grid) -> bool {
+        self.finish();
+        Self::exchange(&mut self.colors, grid, &mut self.future, &mut self.history)
+    }
+    // Swapping the stored values makes the same command its own inverse.
+    fn exchange(
+        colors: &mut BTreeMap<Point, usize>,
+        grid: &mut Grid,
+        from: &mut Vec<Change>,
+        to: &mut Vec<Change>,
+    ) -> bool {
+        let Some(mut change) = from.pop() else {
+            return false;
+        };
+        match &mut change {
+            Change::Paint(stroke) => {
+                for (&p, old) in stroke {
+                    *old = match *old {
+                        Some(c) => colors.insert(p, c),
+                        None => colors.remove(&p),
+                    };
+                }
             }
-            self.current.clear();
+            Change::Extend(previous) => std::mem::swap(previous, grid),
         }
+        to.push(change);
+        true
     }
 }
 
@@ -188,9 +227,9 @@ mod tests {
         ink.finish();
         ink.paint((1, 1), None);
         ink.finish();
-        ink.undo();
+        ink.undo(&mut Grid::Loom(7, 3));
         assert_eq!(ink.colors.get(&(1, 1)), Some(&4));
-        ink.undo();
+        ink.undo(&mut Grid::Loom(7, 3));
         assert!(ink.colors.is_empty());
     }
 
@@ -253,7 +292,7 @@ mod tests {
         ink.finish();
         assert_eq!(ink.colors.len(), 3);
         assert_eq!(ink.colors.get(&(5, 2)), Some(&2));
-        ink.undo();
+        ink.undo(&mut Grid::Loom(7, 3));
         assert!(ink.colors.is_empty());
     }
 }

@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Editor {
     pub revision: u64,
     grid: Grid,
-    extensions: Vec<(usize, Grid)>,
     pub draft: Grid,
     points: BTreeSet<Point>,
     ink: Ink,
@@ -43,7 +42,6 @@ impl Editor {
         Self {
             revision: 0,
             assist: true,
-            extensions: Vec::new(),
             anchor: Some(anchor),
             hints,
             pending: None,
@@ -75,7 +73,6 @@ impl Editor {
             mirror: false,
             assist: true,
             hints: vec![],
-            extensions: vec![],
             anchor: None,
             pending: None,
         }
@@ -117,8 +114,9 @@ impl Editor {
         let width = self.grid.bounds().0;
         for p in hits {
             if self.points.contains(&p) {
-                self.revision += 1;
-                self.ink.stroke(p, color, width, self.mirror);
+                if self.ink.stroke(p, color, width, self.mirror) {
+                    self.revision += 1;
+                }
                 if nearest == Some(p) && color.is_some() {
                     self.pending = Some(p);
                 }
@@ -131,6 +129,9 @@ impl Editor {
     }
 
     pub fn can_extend(&self) -> bool {
+        if let (Grid::Loom(w, h), Grid::Loom(x, y)) = (&self.grid, &self.draft) {
+            return x >= w && y >= h && (x > w || y > h) && *x <= 300 && *y <= 300;
+        }
         matches!((&self.grid,&self.draft),(Grid::Tiers(w,a),Grid::Tiers(v,b)) if w==v && b.len()>a.len() && b.starts_with(a))
     }
 
@@ -142,9 +143,7 @@ impl Editor {
         if points.is_empty() {
             return false;
         }
-        self.ink.finish();
-        self.extensions
-            .push((self.ink.history_len(), self.grid.clone()));
+        self.ink.record_extension(self.grid.clone());
         self.revision += 1;
         self.grid.clone_from(&self.draft);
         self.points = points;
@@ -153,7 +152,6 @@ impl Editor {
     }
 
     pub fn create(&mut self) {
-        self.extensions.clear();
         self.revision += 1;
         self.grid.clone_from(&self.draft);
         self.points = self.grid.points();
@@ -190,21 +188,20 @@ impl Editor {
         }
     }
     pub fn undo(&mut self) {
+        self.navigate_history(Ink::undo);
+    }
+    pub fn redo(&mut self) {
+        self.navigate_history(Ink::redo);
+    }
+    fn navigate_history(&mut self, step: fn(&mut Ink, &mut Grid) -> bool) {
         self.clear_suggestions();
-        self.ink.finish();
-        if let Some((_, old)) = self
-            .extensions
-            .pop_if(|(n, _)| *n == self.ink.history_len())
-        {
+        let old = self.grid.clone();
+        if step(&mut self.ink, &mut self.grid) {
             self.revision += 1;
-            self.grid = old;
-            self.cancel_preview();
-            self.points = self.grid.points();
-        } else {
-            if self.ink.history_len() > 0 {
-                self.revision += 1;
+            if self.grid != old {
+                self.cancel_preview();
+                self.points = self.grid.points();
             }
-            self.ink.undo();
         }
     }
     fn clear_suggestions(&mut self) {
@@ -218,6 +215,54 @@ impl Editor {
 mod tests {
     use super::*;
 
+    #[test]
+    fn same_color_keeps_saved_revision() {
+        let mut e = Editor::demo();
+        let rev = e.revision;
+        let c = e.colors().get(&(0, 3)).copied();
+        e.stroke([(0, 3)], c, None);
+        e.finish_stroke();
+        assert_eq!(e.revision, rev);
+    }
+    #[test]
+    fn loom_history_preserves_order_and_branches() {
+        let mut e = Editor::demo();
+        e.draft = Grid::Loom(2, 3);
+        e.create();
+        e.stroke([(1, 2)], Some(4), None);
+        e.finish_stroke();
+        e.draft = Grid::Loom(1, 4);
+        assert!(!e.extend());
+        e.draft = Grid::Loom(3, 4);
+        assert!(e.extend());
+        e.stroke([(2, 3)], Some(2), None);
+        e.finish_stroke();
+        e.undo();
+        e.undo();
+        assert_eq!(e.points().len(), 6);
+        assert_eq!(e.colors().get(&(1, 2)), Some(&4));
+        e.redo();
+        e.redo();
+        assert_eq!(e.points().len(), 12);
+        assert_eq!(e.colors().get(&(2, 3)), Some(&2));
+        e.undo();
+        e.stroke([(0, 0)], Some(3), None);
+        e.finish_stroke();
+        e.redo();
+        assert!(!e.colors().contains_key(&(2, 3)));
+        e.draft = Grid::Loom(301, 4);
+        assert!(!e.extend());
+    }
+    #[test]
+    fn accepted_hint_redoes_as_one_action() {
+        let mut e = Editor::demo();
+        e.accept();
+        let after = e.colors().clone();
+        e.undo();
+        assert_ne!(e.colors(), &after);
+        e.redo();
+        assert_eq!(e.colors(), &after);
+    }
     #[test]
     fn changing_the_draft_cannot_modify_the_drawing() {
         let mut e = Editor::demo();
