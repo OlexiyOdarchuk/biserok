@@ -3,7 +3,7 @@
 The disposable desktop prototype has one binary. The UI owns the viewport, tools
 and draft parameters. The grid and stroke history in `src/pattern.rs` operate on
 integer lattice coordinates without platform APIs. A shared vertex has one key.
-The preview uses uniform diamonds. Its coordinates are unsuitable as persistent
+Tiers share a horizontal pitch of 5040 logical units. Each half-span divides exactly into 1 through 9 steps. Each bridge inserts extra beads strictly between adjacent tips. These coordinates are unsuitable as persistent
 identifiers when tiers change size. The production workspace will separate
 geometry (biser-core), commands (biser-editor), files (biser-io) and UI (biser-app).
 
