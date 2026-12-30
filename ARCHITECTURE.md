@@ -45,3 +45,12 @@ text. The window and header share the PNG generated from the original SVG.
 The winresource build dependency embeds the multi-resolution ICO in Windows
 executables. The build uses the checked-in images. To regenerate them, run
 `assets/brand/render.sh` with librsvg and icoutils installed.
+
+## Pattern completion
+
+After a stroke, search the ordered bead positions on the final row in both
+directions. The shortest repeated suffix predicts the next colors. For a
+constant translation, include matching pairs from other rows at valid
+destinations. Reflection is an alternative across the vertical center line.
+Suggestions never overwrite an existing bead. The overlay is local and
+transient. Only the accepted changes enter history as one stroke.

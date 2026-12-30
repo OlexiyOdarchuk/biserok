@@ -1,5 +1,6 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod completion;
 mod pattern;
 mod theme;
 use theme::*;
@@ -201,6 +202,10 @@ struct Studio {
     grid: Grid,
     draft: Grid,
     mirror: bool,
+    assist: bool,
+    anchor: Option<Point>,
+    hints: Vec<completion::Hint>,
+    pending: Option<Point>,
     preview: Option<(Grid, BTreeSet<Point>)>,
     points: BTreeSet<Point>,
     ink: Ink,
@@ -219,6 +224,9 @@ impl Studio {
         let mut ink = Ink::default();
         for &(x, y) in &points {
             let column = x * 3 / HALF;
+            if column > 33 {
+                continue;
+            }
             let d = ((column - 3).rem_euclid(12) - 6).abs() + (y - 12).abs();
             let c = match d {
                 0..=3 => 0,
@@ -229,7 +237,13 @@ impl Studio {
             };
             ink.colors.insert((x, y), c);
         }
+        let anchor = (11 * HALF, 12);
+        let hints = completion::suggest(&points, &ink.colors, grid.bounds().0, anchor);
         Self {
+            assist: true,
+            anchor: Some(anchor),
+            hints,
+            pending: None,
             logo: None,
             status: ReleaseState::Manual,
             sizing: Sizing {
@@ -252,6 +266,97 @@ impl Studio {
             materials: false,
             last: None,
         }
+    }
+    fn refresh(&mut self) {
+        self.hints.clear();
+        if self.assist
+            && self.grid == self.draft
+            && let Some(p) = self.anchor
+        {
+            self.hints =
+                completion::suggest(&self.points, &self.ink.colors, self.grid.bounds().0, p);
+        }
+    }
+    fn accept(&mut self) {
+        if let Some(hint) = self.hints.first() {
+            hint.apply(&mut self.ink);
+            self.anchor = hint.next;
+            self.refresh();
+        }
+    }
+    fn undo(&mut self) {
+        self.clear_suggestions();
+        self.ink.undo();
+    }
+    fn clear_suggestions(&mut self) {
+        self.anchor = None;
+        self.hints.clear();
+        self.pending = None;
+    }
+    fn hint_bar(&mut self, ui: &mut Ui) {
+        let compact = ui.available_width() < 530.;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.;
+            if let Some(h) = self.hints.first() {
+                use completion::Kind;
+                let title = match h.kind {
+                    Kind::Right => "Повтор вправо",
+                    Kind::Left => "Повтор вліво",
+                    Kind::Mirror => "Симетрія",
+                };
+                ui.label(
+                    bold(
+                        &format!("{title}  +{}", h.colors.len()),
+                        if compact { 12. } else { 14. },
+                    )
+                    .color(DARK),
+                );
+                if ui
+                    .add(
+                        Button::new(
+                            RichText::new(if compact {
+                                "Tab"
+                            } else {
+                                "Прийняти  Tab"
+                            })
+                            .color(Color32::WHITE),
+                        )
+                        .fill(WINE),
+                    )
+                    .on_hover_text("Зафарбувати підсвічені бісерини")
+                    .clicked()
+                {
+                    self.accept();
+                } else if self.hints.len() > 1
+                    && ui
+                        .button("Інша")
+                        .on_hover_text("Змінити підказку")
+                        .clicked()
+                {
+                    self.hints.rotate_left(1);
+                } else if ui.button("Esc").on_hover_text("Сховати підказку").clicked()
+                {
+                    self.hints.clear();
+                }
+            } else {
+                if ui
+                    .button("Підказати")
+                    .on_hover_text("Ctrl+Пробіл")
+                    .clicked()
+                {
+                    self.refresh();
+                }
+                ui.label(
+                    RichText::new(if compact {
+                        "Повторіть фрагмент двічі"
+                    } else {
+                        "Намалюйте два повтори або половину орнаменту"
+                    })
+                    .size(12.)
+                    .color(MUTED),
+                );
+            }
+        });
     }
     fn fit(&mut self) {
         self.zoom = 1.;
@@ -411,6 +516,7 @@ impl Studio {
         {
             self.grid = self.draft.clone();
             self.points = self.grid.points();
+            self.clear_suggestions();
             self.ink = Ink::default();
             self.fit();
         }
@@ -426,11 +532,23 @@ impl Studio {
     fn show(&mut self, ui: &mut Ui) {
         self.status.poll();
         if !ui.ctx().egui_wants_keyboard_input() {
-            if ui.input(|i| i.key_pressed(Key::Tab)) {
-                self.panels = !self.panels;
+            if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab)) {
+                ui.memory_mut(|memory| memory.move_focus(FocusDirection::None));
+                if self.hints.is_empty() {
+                    self.panels = !self.panels;
+                } else {
+                    self.accept();
+                }
             }
-            if ui.input(|i| i.modifiers.command && i.key_pressed(Key::Z)) {
-                self.ink.undo();
+            if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.hints.clear();
+            }
+            if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Space)) {
+                self.assist = true;
+                self.refresh();
+            }
+            if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+                self.undo();
             }
         }
         Panel::top("header")
@@ -452,7 +570,7 @@ impl Studio {
                         Grid::Loom(..) => "Гердан",
                     });
                     if ui.button("Скасувати").on_hover_text("Ctrl+Z").clicked() {
-                        self.ink.undo();
+                        self.undo();
                     }
                     ui.toggle_value(&mut self.panels, "Панелі")
                         .on_hover_text("Tab");
@@ -537,6 +655,13 @@ impl Studio {
                     ui.separator();
                     ui.toggle_value(&mut self.mirror, RichText::new("Дзеркало").size(12.))
                         .on_hover_text("Повторювати штрих симетрично зліва й справа");
+                    if ui
+                        .toggle_value(&mut self.assist, RichText::new("Підказки").size(12.))
+                        .on_hover_text("Продовження візерунка та симетрія")
+                        .changed()
+                    {
+                        self.refresh();
+                    }
                 });
             Panel::right("sidebar")
                 .exact_size(282.)
@@ -547,7 +672,16 @@ impl Studio {
         }
         CentralPanel::default()
             .frame(Frame::NONE.fill(PAPER))
-            .show(ui, |ui| self.canvas(ui));
+            .show(ui, |ui| {
+                if self.grid != self.draft {
+                    self.hints.clear();
+                } else if self.assist {
+                    Frame::NONE
+                        .inner_margin(Margin::symmetric(10, 6))
+                        .show(ui, |ui| self.hint_bar(ui));
+                }
+                self.canvas(ui);
+            });
     }
     fn canvas(&mut self, ui: &mut Ui) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
@@ -611,7 +745,11 @@ impl Studio {
                 && !moving
                 && (response.is_pointer_button_down_on() || response.clicked())
         });
+        if pointer.is_some() {
+            self.hints.clear();
+        }
         let mut picked = None;
+        let mut nearest = f32::INFINITY;
         for &point @ (x, y) in points {
             let pos = origin + vec2(x as f32 * sx, y as f32 * ratio) * step;
             if !rect.expand(radius).contains(pos) {
@@ -623,6 +761,10 @@ impl Studio {
                 let t =
                     ((pos - start).dot(segment) / segment.length_sq().max(0.0001)).clamp(0., 1.);
                 if pos.distance(start + t * segment) <= radius {
+                    if self.tool == Tool::Draw && pos.distance_sq(end) < nearest {
+                        self.pending = Some(point);
+                        nearest = pos.distance_sq(end);
+                    }
                     match self.tool {
                         Tool::Draw => self.ink.stroke(point, Some(self.color), width, self.mirror),
                         Tool::Erase => self.ink.stroke(point, None, width, self.mirror),
@@ -630,6 +772,21 @@ impl Studio {
                         Tool::Pan => {}
                     }
                 }
+            }
+            let ghost = self
+                .hints
+                .first()
+                .and_then(|h| h.colors.get(&point))
+                .and_then(|&i| COLORS.get(i));
+            if let Some(c) = ghost {
+                painter.circle(
+                    pos,
+                    radius,
+                    c.gamma_multiply(0.48),
+                    Stroke::new(radius.min(1.1), WINE),
+                );
+                painter.circle_filled(pos, radius * 0.19, WINE);
+                continue;
             }
             let color = if preview {
                 Some(Color32::from_rgb(211, 170, 167))
@@ -665,6 +822,11 @@ impl Studio {
         self.last = pointer;
         if !ui.input(|i| i.pointer.primary_down()) {
             self.ink.finish();
+            if let Some(p) = self.pending.take() {
+                self.anchor = Some(p);
+                self.refresh();
+                ui.ctx().request_repaint();
+            }
             self.last = None;
         }
     }
@@ -735,4 +897,46 @@ fn update_state_handles_slow_and_disconnected_worker() {
     status.poll();
     status.poll();
     assert!(matches!(status,ReleaseState::Ready(ref v) if v=="1.2.3"));
+}
+
+#[test]
+fn demo_accept_dismiss_and_undo_with_keyboard() {
+    let ctx = Context::default();
+    theme::setup(&ctx);
+    let mut studio = Studio::new();
+    let original = studio.ink.colors.clone();
+    assert!(original.len() < studio.points.len());
+    let key = |studio: &mut Studio, key: Key, modifiers: Modifiers| {
+        let events = [true, false].map(|pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        });
+        let mut out = ctx.run_ui(
+            RawInput {
+                events: std::iter::once(Event::ModifiersChanged(modifiers))
+                    .chain(events)
+                    .collect(),
+                ..Default::default()
+            },
+            |ui| studio.show(ui),
+        );
+        out.textures_delta.clear();
+    };
+    key(&mut studio, Key::Escape, Modifiers::NONE);
+    assert!(studio.hints.is_empty());
+    assert_eq!(studio.ink.colors, original);
+    key(&mut studio, Key::Space, Modifiers::COMMAND);
+    assert_eq!(
+        studio.hints.first().map(|h| h.kind),
+        Some(completion::Kind::Right)
+    );
+    key(&mut studio, Key::Tab, Modifiers::NONE);
+    assert!(studio.panels);
+    assert!(studio.ink.colors.len() > original.len());
+    key(&mut studio, Key::Z, Modifiers::COMMAND);
+    assert_eq!(studio.ink.colors, original);
+    assert!(studio.hints.is_empty());
 }
