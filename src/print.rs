@@ -183,6 +183,29 @@ fn overview(c: &mut Content, e: &Editor) {
     c.restore_state();
 }
 
+fn draw_key(c: &mut Content, counts: [usize; 8], options: &Options) {
+    for (j, ([r, g, b], count)) in PALETTE.into_iter().zip(counts).enumerate() {
+        let x = 40. + (j % 4) as f32 * 195.;
+        let y = 54. - (j / 4) as f32 * 22.;
+        bead(c, x, y, Some(j));
+        c.set_fill_rgb(0.1, 0.1, 0.1);
+        let weight = if options.grams_per_thousand > 0. {
+            format!(
+                "   ~{:.2} g",
+                count as f32 * options.grams_per_thousand / 1000.
+            )
+        } else {
+            String::new()
+        };
+        label(
+            c,
+            x + 12.,
+            y - 3.,
+            10.,
+            &format!("#{r:02X}{g:02X}{b:02X}    x {count}{weight}"),
+        );
+    }
+}
 fn add_page(pdf: &mut Pdf, i: i32, c: Content) {
     let stream = Ref::new(5 + i * 2);
     let mut page = pdf.page(Ref::new(4 + i * 2));
@@ -205,7 +228,7 @@ pub fn render(e: &Editor, options: &Options) -> io::Result<Vec<u8>> {
     pdf.catalog(Ref::new(1)).pages(pages);
     let lines = if options.rows { row_lines(e) } else { vec![] };
     let first = i32::from(options.cover);
-    let total = first + n + lines.len().div_ceil(28) as i32;
+    let total = first + n + lines.len().div_ceil(26) as i32;
     pdf.pages(pages).kids((0..total).map(page_id)).count(total);
     pdf.type1_font(Ref::new(3))
         .base_font(Name(b"Helvetica-Bold"));
@@ -250,30 +273,10 @@ pub fn render(e: &Editor, options: &Options) -> io::Result<Vec<u8>> {
                 e.colors().len()
             ),
         );
-        for (j, ([r, g, b], count)) in PALETTE.into_iter().zip(counts).enumerate() {
-            let x = 40. + (j % 4) as f32 * 195.;
-            let y = 54. - (j / 4) as f32 * 22.;
-            bead(&mut c, x, y, Some(j));
-            c.set_fill_rgb(0.1, 0.1, 0.1);
-            let weight = if options.grams_per_thousand > 0. {
-                format!(
-                    "   ~{:.2} g",
-                    count as f32 * options.grams_per_thousand / 1000.
-                )
-            } else {
-                String::new()
-            };
-            label(
-                &mut c,
-                x + 12.,
-                y - 3.,
-                10.,
-                &format!("#{r:02X}{g:02X}{b:02X}    x {count}{weight}"),
-            );
-        }
+        draw_key(&mut c, counts, options);
         add_page(&mut pdf, i, c);
     }
-    for (j, chunk) in lines.chunks(28).enumerate() {
+    for (j, chunk) in lines.chunks(26).enumerate() {
         let mut c = Content::new();
         heading(&mut c, &font, 32., 550., 14., title);
         heading(
@@ -291,10 +294,11 @@ pub fn render(e: &Editor, options: &Options) -> io::Result<Vec<u8>> {
             &mut c,
             &font,
             32.,
-            32.,
+            78.,
             10.,
             &format!("Запис рядів   /   {}", j + 1),
         );
+        draw_key(&mut c, counts, options);
         add_page(&mut pdf, first + n + j as i32, c);
     }
     Ok(pdf.finish())

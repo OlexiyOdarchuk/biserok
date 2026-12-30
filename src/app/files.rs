@@ -80,6 +80,7 @@ impl Studio {
         path: Option<PathBuf>,
     ) {
         self.editor = editor;
+        self.files.print = Default::default();
         self.sizing = sizing;
         self.curved = curved;
         self.preview = None;
@@ -196,6 +197,7 @@ impl Studio {
         if self.confirm_leave() {
             self.clear_draft();
             self.editor.create();
+            self.files.print = Default::default();
             self.files.path = None;
             self.files.saved = None;
         }
@@ -363,8 +365,11 @@ mod tests {
         app.checkpoint()?;
         assert_eq!(project::load(&path)?.0.colors().len(), before);
         let mut other = Studio::new();
+        other.files.print.author = "Попередній автор".into();
+        other.files.print.title = "Стара схема".into();
         other.install(project::load(&draft)?, None);
         assert!(other.dirty());
+        assert!(other.files.print.title.is_empty() && other.files.print.author.is_empty());
         assert_eq!(app.editor.colors(), other.editor.colors());
         assert!(app.store(dir.path().join("DRAFT.biser")).is_err());
         app.store(path)?;
