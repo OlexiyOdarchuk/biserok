@@ -1,10 +1,12 @@
 //! Desktop view and input routing. Editing commands live in editor.
 mod canvas;
 mod construction;
+mod files;
 mod release;
 mod sizing;
 mod theme;
 mod toolbar;
+use crate::project::Sizing;
 use crate::{
     editor::Editor,
     pattern::{Grid, Point},
@@ -12,7 +14,6 @@ use crate::{
 use eframe::egui::*;
 use release::ReleaseState;
 pub(crate) use release::UpdateWorker;
-use sizing::Sizing;
 use std::collections::BTreeSet;
 use theme::PAPER;
 pub(crate) use theme::setup;
@@ -27,6 +28,7 @@ enum Tool {
 
 pub(crate) struct Studio {
     editor: Editor,
+    files: files::Files,
     logo: Option<TextureHandle>,
     status: ReleaseState,
     sizing: Sizing,
@@ -44,6 +46,10 @@ impl Studio {
     fn new() -> Self {
         Self {
             editor: Editor::demo(),
+            files: files::Files {
+                saved: Some((0, Sizing::default(), false)),
+                ..Default::default()
+            },
             logo: None,
             status: ReleaseState::Manual,
             sizing: Sizing::default(),
@@ -60,11 +66,15 @@ impl Studio {
     }
 
     pub(crate) fn with_window(logo: TextureHandle, worker: Option<UpdateWorker>) -> Self {
-        Self {
+        let mut studio = Self {
             logo: Some(logo),
             status: worker.map_or(ReleaseState::Manual, ReleaseState::Checking),
             ..Self::new()
+        };
+        if let Err(e) = studio.recover() {
+            files::error(e);
         }
+        studio
     }
     fn show(&mut self, ui: &mut Ui) {
         self.status.poll();
@@ -101,6 +111,7 @@ impl Studio {
                 }
                 self.canvas(ui);
             });
+        self.file_events(ui);
     }
 }
 impl eframe::App for Studio {

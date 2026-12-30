@@ -5,6 +5,8 @@ mod completion;
 mod editor;
 mod layout;
 mod pattern;
+mod print;
+mod project;
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 mod update;
 use eframe::egui::{ColorImage, TextureOptions, ViewportBuilder};

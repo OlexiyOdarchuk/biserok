@@ -5,6 +5,7 @@ use crate::pattern::{Grid, HALF, Ink, Point};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Editor {
+    pub revision: u64,
     grid: Grid,
     extensions: Vec<(usize, Grid)>,
     pub draft: Grid,
@@ -40,6 +41,7 @@ impl Editor {
         let anchor = (11 * HALF, 12);
         let hints = completion::suggest(&points, &ink.colors, grid.bounds().0, anchor);
         Self {
+            revision: 0,
             assist: true,
             extensions: Vec::new(),
             anchor: Some(anchor),
@@ -54,6 +56,30 @@ impl Editor {
         }
     }
 
+    pub fn grid(&self) -> &Grid {
+        &self.grid
+    }
+    pub fn from_drawing(
+        grid: Grid,
+        points: BTreeSet<Point>,
+        colors: BTreeMap<Point, usize>,
+    ) -> Self {
+        let mut ink = Ink::default();
+        ink.colors = colors;
+        Self {
+            revision: 0,
+            grid: grid.clone(),
+            draft: grid,
+            points,
+            ink,
+            mirror: false,
+            assist: true,
+            hints: vec![],
+            extensions: vec![],
+            anchor: None,
+            pending: None,
+        }
+    }
     pub fn points(&self) -> &BTreeSet<Point> {
         &self.points
     }
@@ -91,6 +117,7 @@ impl Editor {
         let width = self.grid.bounds().0;
         for p in hits {
             if self.points.contains(&p) {
+                self.revision += 1;
                 self.ink.stroke(p, color, width, self.mirror);
                 if nearest == Some(p) && color.is_some() {
                     self.pending = Some(p);
@@ -118,6 +145,7 @@ impl Editor {
         self.ink.finish();
         self.extensions
             .push((self.ink.history_len(), self.grid.clone()));
+        self.revision += 1;
         self.grid.clone_from(&self.draft);
         self.points = points;
         self.clear_suggestions();
@@ -126,6 +154,7 @@ impl Editor {
 
     pub fn create(&mut self) {
         self.extensions.clear();
+        self.revision += 1;
         self.grid.clone_from(&self.draft);
         self.points = self.grid.points();
         self.clear_suggestions();
@@ -154,6 +183,7 @@ impl Editor {
         if !self.previewing()
             && let Some(hint) = self.hints.first()
         {
+            self.revision += 1;
             hint.apply(&mut self.ink);
             self.anchor = hint.next;
             self.refresh();
@@ -166,10 +196,14 @@ impl Editor {
             .extensions
             .pop_if(|(n, _)| *n == self.ink.history_len())
         {
+            self.revision += 1;
             self.grid = old;
             self.cancel_preview();
             self.points = self.grid.points();
         } else {
+            if self.ink.history_len() > 0 {
+                self.revision += 1;
+            }
             self.ink.undo();
         }
     }

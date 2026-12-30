@@ -1,0 +1,305 @@
+use super::Studio;
+use crate::project::{self, Project, Sizing};
+use eframe::egui::{Key, Modifiers, Ui, ViewportCommand};
+use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult};
+use std::{
+    fs, io,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+type Mark = (u64, Sizing, bool);
+#[derive(Default)]
+pub(super) struct Files {
+    pub(super) path: Option<PathBuf>,
+    pub(super) draft: Option<PathBuf>,
+    pub(super) lock: Option<fs::File>,
+    pub(super) saved: Option<Mark>,
+    pub(super) observed: Option<Mark>,
+    pub(super) due: Option<Instant>,
+}
+
+pub(super) fn error(err: io::Error) {
+    MessageDialog::new()
+        .set_title("БісерОК • Помилка")
+        .set_description(err.to_string())
+        .show();
+}
+fn choose(ext: &str) -> Option<PathBuf> {
+    let mut path = FileDialog::new()
+        .add_filter(ext, &[ext])
+        .set_file_name(format!("Схема.{ext}"))
+        .save_file()?;
+    if path.extension().is_none() {
+        path.set_extension(ext);
+        if path.exists()
+            && MessageDialog::new()
+                .set_title("Замінити файл?")
+                .set_description(path.display().to_string())
+                .set_buttons(MessageButtons::YesNo)
+                .show()
+                != MessageDialogResult::Yes
+        {
+            return None;
+        }
+    }
+    if !path.extension()?.eq_ignore_ascii_case(ext) {
+        error(io::Error::other(format!(
+            "Виберіть файл із розширенням .{ext}"
+        )));
+        return None;
+    }
+    Some(path)
+}
+impl Studio {
+    fn mark(&self) -> Mark {
+        (self.editor.revision, self.sizing, self.curved)
+    }
+    fn dirty(&self) -> bool {
+        self.files.saved != Some(self.mark())
+    }
+    pub(super) fn file_status(&self) -> String {
+        let name = self
+            .files
+            .path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|s| s.to_string_lossy().chars().take(24).collect())
+            .unwrap_or_else(|| String::from("Без назви"));
+        if self.dirty() {
+            format!("● {name}")
+        } else {
+            name
+        }
+    }
+    fn install(
+        &mut self,
+        (editor, sizing, curved): (crate::editor::Editor, Sizing, bool),
+        path: Option<PathBuf>,
+    ) {
+        self.editor = editor;
+        self.sizing = sizing;
+        self.curved = curved;
+        self.preview = None;
+        self.last = None;
+        self.fit();
+        self.files.saved = path.as_ref().map(|_| self.mark());
+        self.files.path = path;
+        self.files.observed = Some(self.mark());
+        self.files.due = None;
+    }
+    pub(super) fn recover(&mut self) -> io::Result<()> {
+        let dirs = directories::ProjectDirs::from("", "BiserOK", "BiserOK")
+            .ok_or_else(|| io::Error::other("Немає каталогу чернеток"))?;
+        let folder = dirs.data_local_dir();
+        fs::create_dir_all(folder)?;
+        let lock = fs::File::create(folder.join("draft.lock"))?;
+        lock.try_lock()
+            .map_err(|_| io::Error::other("Чернетка зайнята. У цьому вікні зберігайте вручну."))?;
+        self.files.lock = Some(lock);
+        let path = folder.join("draft.biser");
+        if path.try_exists()? {
+            let data = project::load(&path)?;
+            if MessageDialog::new()
+                .set_title("БісерОК")
+                .set_description("Відновити незбережену схему? «Ні» видалить чернетку.")
+                .set_buttons(MessageButtons::YesNo)
+                .show()
+                == MessageDialogResult::No
+            {
+                fs::remove_file(&path)?;
+            } else {
+                self.install(data, None);
+            }
+        }
+        self.files.draft = Some(path);
+        Ok(())
+    }
+    fn clear_draft(&mut self) {
+        self.files.due = None;
+        if let Some(path) = &self.files.draft
+            && let Err(e) = fs::remove_file(path)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            error(e);
+        }
+    }
+    fn bytes(&self) -> io::Result<Vec<u8>> {
+        Project::capture(&self.editor, &self.sizing, self.curved).encode()
+    }
+    fn checkpoint(&self) -> io::Result<()> {
+        if let Some(path) = &self.files.draft
+            && self.dirty()
+        {
+            project::write_atomic(path, &self.bytes()?)?;
+        }
+        Ok(())
+    }
+    fn store(&mut self, path: PathBuf) -> io::Result<()> {
+        if Some(&path) == self.files.draft.as_ref() {
+            return Err(io::Error::other("Виберіть інше ім’я файлу чернетки"));
+        }
+        project::write_atomic(&path, &self.bytes()?)?;
+        self.files.path = Some(path);
+        self.files.saved = Some(self.mark());
+        self.clear_draft();
+        Ok(())
+    }
+    fn save(&mut self, as_new: bool) -> bool {
+        let path = if as_new {
+            None
+        } else {
+            self.files.path.clone()
+        };
+        let Some(path) = path.or_else(|| choose("biser")) else {
+            return false;
+        };
+        if let Err(e) = self.store(path) {
+            error(e);
+            return false;
+        }
+        true
+    }
+    pub(super) fn confirm_leave(&mut self) -> bool {
+        if !self.dirty() {
+            return true;
+        }
+        match MessageDialog::new()
+            .set_title("БісерОК")
+            .set_description("Зберегти зміни у схемі? «Ні» видалить незбережені зміни.")
+            .set_buttons(MessageButtons::YesNoCancel)
+            .show()
+        {
+            MessageDialogResult::Yes => self.save(false),
+            MessageDialogResult::No => true,
+            _ => false,
+        }
+    }
+    pub(super) fn new_grid(&mut self) {
+        if self.confirm_leave() {
+            self.clear_draft();
+            self.editor.create();
+            self.files.path = None;
+            self.files.saved = None;
+        }
+    }
+    fn open_file(&mut self) {
+        if !self.confirm_leave() {
+            return;
+        }
+        if let Some(path) = FileDialog::new()
+            .add_filter("Схема", &["biser"])
+            .pick_file()
+        {
+            if !path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("biser"))
+                || Some(&path) == self.files.draft.as_ref()
+            {
+                error(io::Error::other("Виберіть файл проєкту .biser"));
+                return;
+            }
+            match project::load(&path) {
+                Ok(data) => {
+                    self.clear_draft();
+                    self.install(data, Some(path));
+                }
+                Err(e) => error(e),
+            }
+        }
+    }
+    fn pdf(&self) {
+        if let Some(path) = choose("pdf")
+            && let Err(e) =
+                crate::print::render(&self.editor).and_then(|b| project::write_atomic(&path, &b))
+        {
+            error(e);
+        }
+    }
+    pub(super) fn file_menu(&mut self, ui: &mut Ui) {
+        ui.menu_button("Файл", |ui| {
+            if ui.button("Відкрити…    Ctrl+O").clicked() {
+                ui.close();
+                self.open_file();
+            }
+            if ui.button("Зберегти    Ctrl+S").clicked() {
+                ui.close();
+                self.save(false);
+            }
+            if ui.button("Зберегти як…    Ctrl+Shift+S").clicked() {
+                ui.close();
+                self.save(true);
+            }
+            ui.separator();
+            if ui.button("Експорт у PDF…    Ctrl+P").clicked() {
+                ui.close();
+                self.pdf();
+            }
+        })
+        .response
+        .on_hover_text("Збереження й друк стосуються чинної схеми без попереднього перегляду");
+    }
+    pub(super) fn file_events(&mut self, ui: &Ui) {
+        let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
+        if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
+            self.save(true);
+        } else if key(Modifiers::COMMAND, Key::S) {
+            self.save(false);
+        } else if key(Modifiers::COMMAND, Key::O) {
+            self.open_file();
+        } else if key(Modifiers::COMMAND, Key::P) {
+            self.pdf();
+        }
+        if ui.input(|i| i.viewport().close_requested()) {
+            if !self.confirm_leave() {
+                ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+            } else {
+                self.clear_draft();
+            }
+            return;
+        }
+        if self.files.draft.is_none() {
+            return;
+        }
+        let now = Instant::now();
+        if self.files.observed != Some(self.mark()) {
+            self.files.observed = Some(self.mark());
+            self.files.due = Some(now + Duration::from_millis(600));
+        }
+        if let Some(due) = self.files.due {
+            if now >= due {
+                self.files.due = None;
+                if let Err(e) = self.checkpoint() {
+                    error(e);
+                }
+            } else {
+                ui.ctx().request_repaint_after(due - now);
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn recovery_tracks_edits_and_never_overwrites_original() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("original.biser");
+        let draft = dir.path().join("draft.biser");
+        let mut app = Studio::new();
+        app.files.draft = Some(draft.clone());
+        app.store(path.clone())?;
+        let before = app.editor.colors().len();
+        app.editor.accept();
+        assert!(app.dirty());
+        app.checkpoint()?;
+        assert_eq!(project::load(&path)?.0.colors().len(), before);
+        let mut other = Studio::new();
+        other.install(project::load(&draft)?, None);
+        assert!(other.dirty());
+        assert_eq!(app.editor.colors(), other.editor.colors());
+        app.store(path)?;
+        assert!(!app.dirty() && !draft.exists());
+        Ok(())
+    }
+}

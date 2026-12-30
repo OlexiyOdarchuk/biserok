@@ -1,17 +1,9 @@
 use super::Tool;
 use eframe::egui::*;
 
-pub(super) const COLORS: [Color32; 8] = [
-    WINE,
-    Color32::from_rgb(222, 63, 53),
-    Color32::from_rgb(233, 168, 59),
-    Color32::from_rgb(40, 115, 92),
-    Color32::from_rgb(54, 100, 164),
-    Color32::from_rgb(117, 78, 137),
-    Color32::from_rgb(42, 37, 42),
-    Color32::WHITE,
-];
-
+pub(super) static COLORS: std::sync::LazyLock<[Color32; 8]> = std::sync::LazyLock::new(|| {
+    crate::project::PALETTE.map(|[r, g, b]| Color32::from_rgb(r, g, b))
+});
 pub const WINE: Color32 = Color32::from_rgb(150, 52, 81);
 pub const DARK: Color32 = Color32::from_rgb(103, 23, 50);
 pub const PAPER: Color32 = Color32::from_rgb(246, 243, 239);

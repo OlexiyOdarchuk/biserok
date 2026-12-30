@@ -1,27 +1,7 @@
 use super::theme::WINE;
 use crate::pattern::{self, Grid};
+use crate::project::Sizing;
 use eframe::egui::{self, *};
-struct Sample {
-    x: i32,
-    y: i32,
-}
-pub(super) struct Sizing {
-    mesh: Sample,
-    loom: Sample,
-    target: i32,
-    clasp: i32,
-}
-
-impl Default for Sizing {
-    fn default() -> Self {
-        Self {
-            mesh: Sample { x: 120, y: 90 },
-            loom: Sample { x: 15, y: 20 },
-            target: 3600,
-            clasp: 200,
-        }
-    }
-}
 impl Sizing {
     pub(super) fn show(&mut self, ui: &mut Ui, grid: &mut Grid) {
         let mesh = matches!(grid, Grid::Tiers(..));

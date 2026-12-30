@@ -191,7 +191,7 @@ impl Studio {
             if extend {
                 self.editor.extend();
             } else {
-                self.editor.create();
+                self.new_grid();
             }
             self.fit();
         }

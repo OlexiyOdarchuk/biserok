@@ -85,6 +85,7 @@ impl Studio {
                         ui.image((logo.id(), Vec2::splat(34.)));
                     }
                     ui.label(bold("БісерОК", 20.).color(DARK));
+                    self.file_menu(ui);
                     ui.separator();
                     ui.label(match self.editor.draft {
                         Grid::Tiers(..) => "Силянка",
@@ -104,7 +105,7 @@ impl Studio {
                         if matches!(self.status, ReleaseState::Ready(_)) {
                             ui.strong("Є оновлення").on_hover_text(self.status.hint());
                         } else {
-                            ui.small("Прототип · без збереження");
+                            ui.small(self.file_status());
                         }
                     });
                 });

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub type Point = (i32, i32);
 // The least common multiple of 1..=9 keeps every half-diamond exact.
 pub const HALF: i32 = 2520;
-#[derive(Clone, Copy, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq)]
 pub struct Tier {
     pub size: i32,
     pub bridge: i32,
@@ -14,7 +14,7 @@ impl Tier {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
 pub enum Grid {
     Tiers(i32, Vec<Tier>),
     Loom(i32, i32),

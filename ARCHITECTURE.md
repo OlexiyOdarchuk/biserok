@@ -18,16 +18,28 @@ horizontal pitch of 5040 logical units. Each half-span divides exactly into
 one through nine steps. Each bridge inserts beads strictly between adjacent
 tips. Coordinates are unsuitable as persistent identifiers across resizes.
 
-## Path to the first usable release
+## Documents and printing
+
+`project.rs` encodes version 1 JSON with serde and serde_json. A coordinate is
+valid only with its exact grid. Validate geometry, unique positions, palette
+indices and measurements before installing a drawing. Limit input to 8 MiB.
+Use tempfile to stage and replace files on the destination volume.
+`app/files.rs` uses rfd for native dialogs and directories for the local
+recovery slot. An exclusive file lock protects that slot across instances.
+Recovery reopens as an unnamed, modified drawing. Saving and printing run
+synchronously. A revision counter avoids copying the drawing every frame.
+
+`print.rs` uses pdf-writer for vector A4 output and ttf-parser to outline
+Ukrainian headings from the bundled Noto Sans. The key covers the entire
+project. Partition flat layout coordinates into sheets before drawing.
+
+## Future work
 
 The planned production workspace separates geometry (biser-core), commands
 (biser-editor), files (biser-io) and UI (biser-app). Keep the prototype
 disposable. Preserve the behavior tests when implementing each scenario.
 
-1. Agree on stable bead identities and a versioned project format. Verify
-   round trips, failed saves and recovery before relying on it for real work.
-2. Resize a painted piece with a preview of lost beads and reversible changes.
-3. Export a printable chart and legend, checking totals against the editor.
+Resize a painted piece with a preview of lost beads and reversible changes.
 
 Weaving advice requires technique and thread route data. A blank bead alone
 cannot distinguish an unfinished design from intentional openwork.
