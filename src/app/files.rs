@@ -57,22 +57,16 @@ impl Studio {
     fn mark(&self) -> Mark {
         (self.editor.revision, self.sizing, self.curved)
     }
-    fn dirty(&self) -> bool {
+    pub(super) fn dirty(&self) -> bool {
         self.files.saved != Some(self.mark())
     }
     pub(super) fn file_status(&self) -> String {
-        let name = self
-            .files
+        self.files
             .path
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|s| s.to_string_lossy().chars().take(24).collect())
-            .unwrap_or_else(|| String::from("Без назви"));
-        if self.dirty() {
-            format!("● {name}")
-        } else {
-            name
-        }
+            .unwrap_or_else(|| String::from("Без назви"))
     }
     fn install(
         &mut self,
@@ -351,6 +345,14 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unsaved_marker_is_separate_from_filename() {
+        let mut app = Studio::new();
+        assert!(!app.dirty());
+        app.editor.accept();
+        assert!(app.dirty());
+        assert_eq!(app.file_status(), "Без назви");
+    }
     #[test]
     fn recovery_tracks_edits_and_never_overwrites_original() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
