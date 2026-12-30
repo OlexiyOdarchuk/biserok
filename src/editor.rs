@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Editor {
     grid: Grid,
+    extensions: Vec<(usize, Grid)>,
     pub draft: Grid,
     points: BTreeSet<Point>,
     ink: Ink,
@@ -40,6 +41,7 @@ impl Editor {
         let hints = completion::suggest(&points, &ink.colors, grid.bounds().0, anchor);
         Self {
             assist: true,
+            extensions: Vec::new(),
             anchor: Some(anchor),
             hints,
             pending: None,
@@ -101,7 +103,29 @@ impl Editor {
         }
     }
 
+    pub fn can_extend(&self) -> bool {
+        matches!((&self.grid,&self.draft),(Grid::Tiers(w,a),Grid::Tiers(v,b)) if w==v && b.len()>a.len() && b.starts_with(a))
+    }
+
+    pub fn extend(&mut self) -> bool {
+        if !self.can_extend() {
+            return false;
+        }
+        let points = self.draft.points();
+        if points.is_empty() {
+            return false;
+        }
+        self.ink.finish();
+        self.extensions
+            .push((self.ink.history_len(), self.grid.clone()));
+        self.grid.clone_from(&self.draft);
+        self.points = points;
+        self.clear_suggestions();
+        true
+    }
+
     pub fn create(&mut self) {
+        self.extensions.clear();
         self.grid.clone_from(&self.draft);
         self.points = self.grid.points();
         self.clear_suggestions();
@@ -137,7 +161,17 @@ impl Editor {
     }
     pub fn undo(&mut self) {
         self.clear_suggestions();
-        self.ink.undo();
+        self.ink.finish();
+        if let Some((_, old)) = self
+            .extensions
+            .pop_if(|(n, _)| *n == self.ink.history_len())
+        {
+            self.grid = old;
+            self.cancel_preview();
+            self.points = self.grid.points();
+        } else {
+            self.ink.undo();
+        }
     }
     fn clear_suggestions(&mut self) {
         self.anchor = None;
@@ -177,5 +211,40 @@ mod tests {
         assert!(e.colors().keys().all(|p| e.points().contains(p)));
         e.undo();
         assert!(e.colors().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod extension_tests {
+    use super::*;
+    use crate::pattern::Tier;
+    #[test]
+    fn extension_preserves_ink_and_has_its_own_undo_step() {
+        let mut e = Editor::demo();
+        let before = e.colors().clone();
+        let initial = e.points().clone();
+        if let Grid::Tiers(_, rows) = &mut e.draft {
+            rows.push(Tier::new(9, 3));
+        }
+        assert!(e.extend());
+        assert_eq!(e.colors(), &before);
+        let p = (HALF, 25);
+        assert!(e.points().contains(&p));
+        e.stroke([p], Some(1), Some(p));
+        e.finish_stroke();
+        e.undo();
+        assert!(e.points().contains(&p));
+        assert_eq!(e.colors(), &before);
+        e.undo();
+        assert_eq!(e.points(), &initial);
+        assert_eq!(e.colors(), &before);
+        assert!(!e.previewing());
+    }
+    #[test]
+    fn replacing_a_tier_is_not_a_safe_extension() {
+        let mut e = Editor::demo();
+        e.draft = Grid::uniform(9, 5, 5);
+        assert!(!e.extend());
+        assert!(e.previewing());
     }
 }

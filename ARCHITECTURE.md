@@ -79,3 +79,10 @@ constant translation, include matching pairs from other rows at valid
 destinations. Reflection is an alternative across the vertical center line.
 Suggestions never overwrite an existing bead. The overlay is local and
 transient. Only the accepted changes enter history as one stroke.
+
+## Collar projection and extensions
+
+`layout.rs` maps the same lattice to a plane or circular sector for both
+drawing and picking. Curvature is illustrative. An appended tier preserves
+the old lattice as a prefix. The editor stores the previous grid at the
+corresponding stroke history depth so undo can restore it in order.

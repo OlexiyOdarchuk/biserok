@@ -1,31 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 256 256" width="256" height="256">
-  <title>Бісер ОК</title>
-  <defs>
-    <linearGradient id="wine" x1="0" y1="0" x2=".45" y2="1">
-      <stop stop-color="#AC3B57"/>
-      <stop offset="1" stop-color="#671732"/>
-    </linearGradient>
-    <linearGradient id="amber" x1="0" y1="0" x2=".25" y2="1">
-      <stop stop-color="#FFDE89"/>
-      <stop offset="1" stop-color="#F2A248"/>
-    </linearGradient>
-    <g id="bead">
-      <circle r="16.5" fill="#FFF7E5"/>
-      <circle r="4.5" fill="#963451"/>
-    </g>
-    <g id="row">
-      <use xlink:href="#bead" x="128" y="47"/>
-      <use xlink:href="#bead" x="155" y="74"/>
-      <use xlink:href="#bead" x="182" y="101"/>
-    </g>
-    <path id="facet" d="M128 80Q136 119 176 128Q136 137 128 176Q120 137 80 128Q120 119 128 80Z"/>
-  </defs>
-  <rect x="6" y="6" width="244" height="244" rx="59" fill="url(#wine)"/>
-  <path d="M128 47L209 128L128 209L47 128Z" stroke="#F2B457" stroke-width="5" fill="none"/>
-  <use xlink:href="#row"/>
-  <use xlink:href="#row" transform="rotate(90 128 128)"/>
-  <use xlink:href="#row" transform="rotate(180 128 128)"/>
-  <use xlink:href="#row" transform="rotate(270 128 128)"/>
-  <use xlink:href="#facet" fill="url(#amber)"/>
-  <circle cx="128" cy="128" r="7.5" fill="#801F3D"/>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+    viewBox="0 0 256 256" width="256" height="256">
+    <title>БісерОК</title>
+    <defs>
+        <linearGradient id="wine" x1="0" y1="0" x2=".45" y2="1">
+            <stop stop-color="#AC3B57" />
+            <stop offset="1" stop-color="#671732" />
+        </linearGradient>
+        <linearGradient id="amber" x1="0" y1="0" x2=".25" y2="1">
+            <stop stop-color="#FFDE89" />
+            <stop offset="1" stop-color="#F2A248" />
+        </linearGradient>
+        <g id="bead">
+            <circle r="16.5" fill="#FFF7E5" />
+            <circle r="4.5" fill="#963451" />
+        </g>
+        <g id="row">
+            <use xlink:href="#bead" x="128" y="47" />
+            <use xlink:href="#bead" x="155" y="74" />
+            <use xlink:href="#bead" x="182" y="101" />
+        </g>
+        <path id="facet" d="M128 80Q136 119 176 128Q136 137 128 176Q120 137 80 128Q120 119 128 80Z" />
+    </defs>
+    <rect x="6" y="6" width="244" height="244" rx="59" fill="url(#wine)" />
+    <path d="M128 47L209 128L128 209L47 128Z" stroke="#F2B457" stroke-width="5" fill="none" />
+    <use xlink:href="#row" />
+    <use xlink:href="#row" transform="rotate(90 128 128)" />
+    <use xlink:href="#row" transform="rotate(180 128 128)" />
+    <use xlink:href="#row" transform="rotate(270 128 128)" />
+    <use xlink:href="#facet" fill="url(#amber)" />
+    <circle cx="128" cy="128" r="7.5" fill="#801F3D" />
 </svg>

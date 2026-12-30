@@ -3,7 +3,8 @@ use super::{
     Tool,
     theme::{COLORS, WINE},
 };
-use crate::pattern::{Grid, HALF};
+use crate::layout::Layout;
+use crate::pattern::Grid;
 use eframe::egui::*;
 impl Studio {
     pub(super) fn fit(&mut self) {
@@ -47,17 +48,19 @@ impl Studio {
         } else {
             self.editor.points()
         };
-        let (width, height) = grid.bounds();
-        let (sx, ratio) = match grid {
-            Grid::Tiers(..) => (3. / HALF as f32, 1.),
-            Grid::Loom(..) => (1., 0.82),
-        };
-        let size = vec2(width as f32 * sx, height as f32 * ratio);
+        let layout = Layout::new(grid, self.curved);
+        let (w, h) = layout.size();
+        let size = vec2(w, h);
+        let extension = self.editor.can_extend();
         if preview {
             painter.text(
                 rect.left_top() + vec2(10., 6.),
                 Align2::LEFT_TOP,
-                "Перегляд · Створіть сітку для малювання",
+                if extension {
+                    "Перегляд · Додайте яруси до малюнка"
+                } else {
+                    "Перегляд · Створіть сітку для малювання"
+                },
                 FontId::proportional(13.),
                 WINE,
             );
@@ -79,14 +82,34 @@ impl Studio {
                 && !moving
                 && (response.is_pointer_button_down_on() || response.clicked())
         });
+        let mirrored =
+            self.editor.mirror && !preview && matches!(self.tool, Tool::Draw | Tool::Erase);
+        let axis = rect.center().x + self.pan.x;
+        if mirrored {
+            painter.vline(
+                axis,
+                rect.y_range(),
+                Stroke::new(1., WINE.gamma_multiply(0.6)),
+            );
+        }
         let mut hits = Vec::new();
         let mut nearest_point = None;
         let mut picked = None;
         let mut nearest = f32::INFINITY;
-        for &point @ (x, y) in points {
-            let pos = origin + vec2(x as f32 * sx, y as f32 * ratio) * step;
+        for &point in points {
+            let (x, y) = layout.place(point);
+            let pos = origin + vec2(x, y) * step;
             if !rect.expand(radius).contains(pos) {
                 continue;
+            }
+            if mirrored
+                && response
+                    .hover_pos()
+                    .is_some_and(|p| p.distance(pos) <= radius)
+            {
+                for center in [pos, pos2(2. * axis - pos.x, pos.y)] {
+                    painter.circle_stroke(center, radius + 2., Stroke::new(2., WINE));
+                }
             }
             if let Some(end) = pointer {
                 let start = self.last.unwrap_or(end);
@@ -121,7 +144,7 @@ impl Studio {
                 painter.circle_filled(pos, radius * 0.19, WINE);
                 continue;
             }
-            let color = if preview {
+            let color = if preview && !extension {
                 Some(Color32::from_rgb(211, 170, 167))
             } else {
                 self.editor

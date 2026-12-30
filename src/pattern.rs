@@ -88,6 +88,9 @@ pub struct Ink {
     history: Vec<Stroke>,
 }
 impl Ink {
+    pub fn history_len(&self) -> usize {
+        self.history.len()
+    }
     pub fn stroke(&mut self, p: Point, color: Option<usize>, width: i32, mirror: bool) {
         self.paint(p, color);
         if mirror {

@@ -3,6 +3,7 @@
 mod app;
 mod completion;
 mod editor;
+mod layout;
 mod pattern;
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 mod update;
@@ -24,7 +25,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "Бісер ОК · Прототип",
+        "БісерОК · Прототип",
         options,
         Box::new(|cc| {
             app::setup(&cc.egui_ctx);

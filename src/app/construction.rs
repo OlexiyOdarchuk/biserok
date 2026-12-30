@@ -61,8 +61,24 @@ impl Studio {
                 }
             }
         });
+        if matches!(self.editor.draft, Grid::Tiers(..)) {
+            ui.horizontal(|ui| {
+                ui.label("Вигляд");
+                let flat = ui
+                    .selectable_value(&mut self.curved, false, "Прямо")
+                    .changed();
+                if flat
+                    | ui.selectable_value(&mut self.curved, true, "Дуга")
+                        .on_hover_text("Умовний вигляд комірця. Кількість бісеру не змінюється.")
+                        .changed()
+                {
+                    self.fit();
+                }
+            });
+        }
         if let Grid::Tiers(_, rows) = &mut self.editor.draft {
             if ui.button("Зразок   5×5  /  7×7  /  9×9").clicked() {
+                self.curved = true;
                 *rows = vec![Tier::new(5, 0), Tier::new(7, 3), Tier::new(9, 0)];
             }
             let mut remove = None;
@@ -122,12 +138,24 @@ impl Studio {
                     t.bridge = 0;
                 }
             }
-            if ui
-                .add_enabled(rows.len() < 12, Button::new("+ Додати ярус"))
-                .clicked()
-            {
-                rows.push(Tier::new(rows.last().map_or(5, |t| t.size), 0));
-            }
+            ui.horizontal(|ui| {
+                let size = rows.last().map_or(5, |t| t.size);
+                if ui
+                    .add_enabled(rows.len() < 12, Button::new("+ Ярус"))
+                    .on_hover_text("Повторити розмір останнього ярусу")
+                    .clicked()
+                {
+                    rows.push(Tier::new(size, 0));
+                }
+                if ui
+                    .add_enabled(rows.len() < 12 && size < 19, Button::new("+ Ширший ярус"))
+                    .on_hover_text("Додати більші ромби знизу й показати комірець дугою")
+                    .clicked()
+                {
+                    rows.push(Tier::new(size + 2, 0));
+                    self.curved = true;
+                }
+            });
         }
         ui.collapsing("Розмір за зразком", |ui| {
             self.sizing.show(ui, &mut self.editor.draft)
@@ -136,21 +164,35 @@ impl Studio {
         {
             self.editor.cancel_preview();
         }
+        let extend = self.editor.can_extend();
+        let action = if extend {
+            "Додати до малюнка"
+        } else {
+            "Створити порожню сітку"
+        };
         ui.label(
-            RichText::new("Нова сітка очистить малюнок")
-                .size(12.)
-                .color(MUTED),
+            RichText::new(if extend {
+                "Наявні кольори збережуться"
+            } else {
+                "Нова сітка очистить малюнок"
+            })
+            .size(12.)
+            .color(MUTED),
         );
         if ui
             .add_sized(
                 [ui.available_width(), 36.],
-                Button::new(bold("Створити порожню сітку", 14.).color(Color32::WHITE))
+                Button::new(bold(action, 14.).color(Color32::WHITE))
                     .fill(WINE)
                     .corner_radius(8.),
             )
             .clicked()
         {
-            self.editor.create();
+            if extend {
+                self.editor.extend();
+            } else {
+                self.editor.create();
+            }
             self.fit();
         }
         ui.separator();

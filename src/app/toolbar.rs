@@ -84,7 +84,7 @@ impl Studio {
                     if let Some(logo) = &self.logo {
                         ui.image((logo.id(), Vec2::splat(34.)));
                     }
-                    ui.label(bold("Бісер ОК", 20.).color(DARK));
+                    ui.label(bold("БісерОК", 20.).color(DARK));
                     ui.separator();
                     ui.label(match self.editor.draft {
                         Grid::Tiers(..) => "Силянка",
@@ -175,7 +175,9 @@ impl Studio {
                     }
                     ui.separator();
                     ui.toggle_value(&mut self.editor.mirror, RichText::new("Дзеркало").size(12.))
-                        .on_hover_text("Повторювати штрих симетрично зліва й справа");
+                        .on_hover_text(
+                            "Малюйте з одного боку осі — олівець і гумка повторять штрих з іншого.",
+                        );
                     if ui
                         .toggle_value(&mut self.editor.assist, RichText::new("Підказки").size(12.))
                         .on_hover_text("Продовження візерунка та симетрія")
