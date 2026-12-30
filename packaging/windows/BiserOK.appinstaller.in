@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2018"
+    Version="@VERSION@"
+    Uri="https://github.com/OlexiyOdarchuk/biserok/releases/latest/download/BiserOK.appinstaller">
+  <MainPackage Name="OlexiyOdarchuk.BiserOK" Publisher="@PUBLISHER@"
+      ProcessorArchitecture="x64" Version="@VERSION@"
+      Uri="https://github.com/OlexiyOdarchuk/biserok/releases/download/v@TAG@/BiserOK-x64.msix" />
+  <UpdateSettings>
+    <OnLaunch HoursBetweenUpdateChecks="12" />
+  </UpdateSettings>
+</AppInstaller>
