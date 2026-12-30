@@ -11,6 +11,8 @@ use std::{
 type Mark = (u64, Sizing, bool);
 #[derive(Default)]
 pub(super) struct Files {
+    pub(super) print_open: bool,
+    pub(super) print: crate::print::Options,
     pub(super) path: Option<PathBuf>,
     pub(super) draft: Option<PathBuf>,
     pub(super) lock: Option<fs::File>,
@@ -127,16 +129,31 @@ impl Studio {
     fn bytes(&self) -> io::Result<Vec<u8>> {
         Project::capture(&self.editor, &self.sizing, self.curved).encode()
     }
-    fn checkpoint(&self) -> io::Result<()> {
-        if let Some(path) = &self.files.draft
-            && self.dirty()
-        {
+    fn checkpoint(&mut self) -> io::Result<()> {
+        if !self.dirty() {
+            self.clear_draft();
+        } else if let Some(path) = &self.files.draft {
             project::write_atomic(path, &self.bytes()?)?;
         }
         Ok(())
     }
+    fn is_draft(&self, path: &std::path::Path) -> bool {
+        let Some(draft) = &self.files.draft else {
+            return false;
+        };
+        let normalized = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+        normalized(path) == normalized(draft)
+            || (path
+                .file_name()
+                .zip(draft.file_name())
+                .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+                && path
+                    .parent()
+                    .zip(draft.parent())
+                    .is_some_and(|(a, b)| normalized(a) == normalized(b)))
+    }
     fn store(&mut self, path: PathBuf) -> io::Result<()> {
-        if Some(&path) == self.files.draft.as_ref() {
+        if self.is_draft(&path) {
             return Err(io::Error::other("Виберіть інше ім’я файлу чернетки"));
         }
         project::write_atomic(&path, &self.bytes()?)?;
@@ -194,7 +211,7 @@ impl Studio {
             if !path
                 .extension()
                 .is_some_and(|x| x.eq_ignore_ascii_case("biser"))
-                || Some(&path) == self.files.draft.as_ref()
+                || self.is_draft(&path)
             {
                 error(io::Error::other("Виберіть файл проєкту .biser"));
                 return;
@@ -208,10 +225,58 @@ impl Studio {
             }
         }
     }
+    fn print_dialog(&mut self, ui: &Ui) {
+        use eframe::egui::{DragValue, Modal, TextEdit};
+        let loom = matches!(self.editor.grid(), crate::pattern::Grid::Loom(..));
+        let settings = &mut self.files.print;
+        let modal = Modal::new(eframe::egui::Id::unique("print-options")).show(ui.ctx(), |ui| {
+            ui.set_width(355.);
+            ui.heading("Друк на A4");
+            ui.label("Схема та легенда кольорів на кожному аркуші");
+            ui.add(
+                TextEdit::singleline(&mut settings.title)
+                    .hint_text("Назва схеми")
+                    .char_limit(26),
+            );
+            ui.add(
+                TextEdit::singleline(&mut settings.author)
+                    .hint_text("Автор або майстерня")
+                    .char_limit(38),
+            );
+            ui.checkbox(&mut settings.cover, "Обкладинка з оглядом усієї схеми");
+            if loom {
+                ui.checkbox(&mut settings.rows, "Додати запис кольорів по рядах");
+            }
+            ui.horizontal(|ui| {
+                ui.label("Грамів на 1000 бісерин");
+                ui.add(
+                    DragValue::new(&mut settings.grams_per_thousand)
+                        .speed(0.1)
+                        .range(0.0..=1000.),
+                );
+            });
+            ui.small("0 — без ваги. Для всіх кольорів діє одна мірка.");
+            ui.separator();
+            ui.horizontal(|ui| {
+                let export = ui.button("Зберегти PDF…").clicked();
+                if ui.button("Скасувати").clicked() {
+                    ui.close();
+                }
+                export
+            })
+            .inner
+        });
+        if modal.inner {
+            self.files.print_open = false;
+            self.pdf();
+        } else if modal.should_close() {
+            self.files.print_open = false;
+        }
+    }
     fn pdf(&self) {
         if let Some(path) = choose("pdf")
-            && let Err(e) =
-                crate::print::render(&self.editor).and_then(|b| project::write_atomic(&path, &b))
+            && let Err(e) = crate::print::render(&self.editor, &self.files.print)
+                .and_then(|b| project::write_atomic(&path, &b))
         {
             error(e);
         }
@@ -233,13 +298,16 @@ impl Studio {
             ui.separator();
             if ui.button("Експорт у PDF…    Ctrl+P").clicked() {
                 ui.close();
-                self.pdf();
+                self.files.print_open = true;
             }
         })
         .response
         .on_hover_text("Збереження й друк стосуються чинної схеми без попереднього перегляду");
     }
     pub(super) fn file_events(&mut self, ui: &Ui) {
+        if self.files.print_open {
+            self.print_dialog(ui);
+        }
         let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
         if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
             self.save(true);
@@ -248,7 +316,7 @@ impl Studio {
         } else if key(Modifiers::COMMAND, Key::O) {
             self.open_file();
         } else if key(Modifiers::COMMAND, Key::P) {
-            self.pdf();
+            self.files.print_open = true;
         }
         if ui.input(|i| i.viewport().close_requested()) {
             if !self.confirm_leave() {
@@ -298,8 +366,15 @@ mod tests {
         other.install(project::load(&draft)?, None);
         assert!(other.dirty());
         assert_eq!(app.editor.colors(), other.editor.colors());
+        assert!(app.store(dir.path().join("DRAFT.biser")).is_err());
         app.store(path)?;
         assert!(!app.dirty() && !draft.exists());
+        app.curved = true;
+        app.checkpoint()?;
+        assert!(draft.exists());
+        app.curved = false;
+        app.checkpoint()?;
+        assert!(!draft.exists());
         Ok(())
     }
 }

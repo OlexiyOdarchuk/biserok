@@ -125,7 +125,75 @@ fn bead(c: &mut Content, x: f32, y: f32, color: Option<usize>) {
         );
     }
 }
-pub fn render(e: &Editor) -> io::Result<Vec<u8>> {
+#[derive(Default)]
+pub struct Options {
+    pub title: String,
+    pub author: String,
+    pub cover: bool,
+    pub rows: bool,
+    pub grams_per_thousand: f32,
+}
+
+fn row_lines(e: &Editor) -> Vec<String> {
+    let mut lines = Vec::new();
+    let Grid::Loom(w, h) = *e.grid() else {
+        return lines;
+    };
+    for y in 0..h {
+        let mut runs = Vec::new();
+        let mut start = 0;
+        while start < w {
+            let color = e.colors().get(&(start, y));
+            let mut end = start + 1;
+            while end < w && e.colors().get(&(end, y)) == color {
+                end += 1;
+            }
+            let letter = color.map_or('-', |i| char::from(b'A' + *i as u8));
+            runs.push(format!("{letter}{}", end - start));
+            start = end;
+        }
+        for (i, chunk) in runs.chunks(20).enumerate() {
+            let prefix = if i == 0 {
+                (y + 1).to_string()
+            } else {
+                "+".into()
+            };
+            lines.push(format!("{prefix}   {}", chunk.join("  ")));
+        }
+    }
+    lines
+}
+
+fn overview(c: &mut Content, e: &Editor) {
+    let layout = Layout::new(e.grid(), false);
+    let (w, h) = layout.size();
+    let s = (740. / (w + 1.)).min(390. / (h + 1.)).min(25.);
+    c.save_state().transform([
+        s / 18.,
+        0.,
+        0.,
+        s / 18.,
+        421. - w * s / 2.,
+        306. + h * s / 2.,
+    ]);
+    for &p in e.points() {
+        let (x, y) = layout.place(p);
+        bead(c, x * 18., -y * 18., e.colors().get(&p).copied());
+    }
+    c.restore_state();
+}
+
+fn add_page(pdf: &mut Pdf, i: i32, c: Content) {
+    let stream = Ref::new(5 + i * 2);
+    let mut page = pdf.page(Ref::new(4 + i * 2));
+    page.media_box(Rect::new(0., 0., 842., 595.))
+        .parent(Ref::new(2))
+        .contents(stream);
+    page.resources().fonts().pair(Name(b"F"), Ref::new(3));
+    page.finish();
+    pdf.stream(stream, &c.finish());
+}
+pub fn render(e: &Editor, options: &Options) -> io::Result<Vec<u8>> {
     let font = Face::parse(include_bytes!("../assets/fonts/NotoSans-Bold.ttf"), 0)
         .map_err(|_| io::Error::other("Недоступний шрифт"))?;
     let sheets = tiles(e.grid(), e.points());
@@ -135,34 +203,41 @@ pub fn render(e: &Editor) -> io::Result<Vec<u8>> {
     let pages = Ref::new(2);
     let page_id = |i: i32| Ref::new(4 + i * 2);
     pdf.catalog(Ref::new(1)).pages(pages);
-    pdf.pages(pages).kids((0..n).map(page_id)).count(n);
+    let lines = if options.rows { row_lines(e) } else { vec![] };
+    let first = i32::from(options.cover);
+    let total = first + n + lines.len().div_ceil(28) as i32;
+    pdf.pages(pages).kids((0..total).map(page_id)).count(total);
     pdf.type1_font(Ref::new(3))
         .base_font(Name(b"Helvetica-Bold"));
-    for (i, ((row, col), points)) in sheets.into_iter().enumerate() {
-        let stream = Ref::new(5 + i as i32 * 2);
-        let mut page = pdf.page(page_id(i as i32));
-        page.media_box(Rect::new(0., 0., 842., 595.))
-            .parent(pages)
-            .contents(stream);
-        page.resources().fonts().pair(Name(b"F"), Ref::new(3));
-        page.finish();
+    let title = if options.title.trim().is_empty() {
+        "БісерОК"
+    } else {
+        &options.title
+    };
+    for i in 0..first + n {
         let mut c = Content::new();
-        heading(&mut c, &font, 32., 554., 18., "БісерОК");
-        heading(
-            &mut c,
-            &font,
-            505.,
-            555.,
-            11.,
-            &format!(
-                "Аркуш {} з {n}     /     ряд {}     стовпець {}",
-                i + 1,
-                row + 1,
-                col + 1
-            ),
-        );
-        for (p, x, y) in points {
-            bead(&mut c, x, y, e.colors().get(&p).copied());
+        heading(&mut c, &font, 32., 554., 14., title);
+        heading(&mut c, &font, 32., 539., 9., &options.author);
+        if i < first {
+            heading(&mut c, &font, 505., 555., 11., "Огляд схеми");
+            overview(&mut c, e);
+        } else if let Some(((row, col), points)) = sheets.iter().nth((i - first) as usize) {
+            heading(
+                &mut c,
+                &font,
+                505.,
+                555.,
+                11.,
+                &format!(
+                    "Аркуш {} з {n}     /     ряд {}     стовпець {}",
+                    i - first + 1,
+                    row + 1,
+                    col + 1
+                ),
+            );
+            for &(p, x, y) in points {
+                bead(&mut c, x, y, e.colors().get(&p).copied());
+            }
         }
         heading(
             &mut c,
@@ -180,21 +255,62 @@ pub fn render(e: &Editor) -> io::Result<Vec<u8>> {
             let y = 54. - (j / 4) as f32 * 22.;
             bead(&mut c, x, y, Some(j));
             c.set_fill_rgb(0.1, 0.1, 0.1);
+            let weight = if options.grams_per_thousand > 0. {
+                format!(
+                    "   ~{:.2} g",
+                    count as f32 * options.grams_per_thousand / 1000.
+                )
+            } else {
+                String::new()
+            };
             label(
                 &mut c,
                 x + 12.,
                 y - 3.,
                 10.,
-                &format!("#{r:02X}{g:02X}{b:02X}    x {count}"),
+                &format!("#{r:02X}{g:02X}{b:02X}    x {count}{weight}"),
             );
         }
-        pdf.stream(stream, &c.finish());
+        add_page(&mut pdf, i, c);
+    }
+    for (j, chunk) in lines.chunks(28).enumerate() {
+        let mut c = Content::new();
+        heading(&mut c, &font, 32., 550., 14., title);
+        heading(
+            &mut c,
+            &font,
+            32.,
+            523.,
+            11.,
+            "Ряди зверху вниз, читати зліва направо. A3 — три бісерини A, -2 — два пропуски, + — продовження.",
+        );
+        for (k, line) in chunk.iter().enumerate() {
+            label(&mut c, 32., 499. - k as f32 * 16., 10., line);
+        }
+        heading(
+            &mut c,
+            &font,
+            32.,
+            32.,
+            10.,
+            &format!("Запис рядів   /   {}", j + 1),
+        );
+        add_page(&mut pdf, first + n + j as i32, c);
     }
     Ok(pdf.finish())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn loom_runs_keep_empty_cells_and_restart_each_row() {
+        let mut e = Editor::demo();
+        e.draft = Grid::Loom(5, 2);
+        e.create();
+        e.stroke([(0, 0), (1, 0), (4, 0)], Some(2), None);
+        assert_eq!(row_lines(&e), ["1   C2  -2  C1", "2   -5"]);
+        assert!(row_lines(&Editor::demo()).is_empty());
+    }
     #[test]
     fn paper_tiles_cover_all_beads_once() {
         for grid in [
@@ -218,7 +334,16 @@ mod tests {
         let e = Editor::demo();
         let counts = legend(&e);
         assert_eq!(counts.iter().sum::<usize>(), 230);
-        let bytes = render(&e)?;
+        let bytes = render(
+            &e,
+            &Options {
+                cover: true,
+                title: "Силянка".into(),
+                author: "Автор".into(),
+                grams_per_thousand: 10.,
+                ..Options::default()
+            },
+        )?;
         assert!(bytes.starts_with(b"%PDF-"));
         if let Some(path) = std::env::var_os("BISER_TEST_PDF") {
             std::fs::write(path, bytes)?;
