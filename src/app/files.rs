@@ -8,9 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::recent::Recent;
 type Mark = (u64, Sizing, bool);
 #[derive(Default)]
 pub(super) struct Files {
+    pub(super) recent: Recent,
     pub(super) print_open: bool,
     pub(super) print: crate::print::Options,
     pub(super) path: Option<PathBuf>,
@@ -94,6 +96,16 @@ impl Studio {
         lock.try_lock()
             .map_err(|_| io::Error::other("Чернетка зайнята. У цьому вікні зберігайте вручну."))?;
         self.files.lock = Some(lock);
+        let recent = folder.join("recent.json");
+        match Recent::load(recent.clone()) {
+            Ok(list) => self.files.recent = list,
+            Err(e) => {
+                self.files.recent.file = Some(recent);
+                error(io::Error::other(format!(
+                    "Не вдалося відкрити список останніх схем. {e}"
+                )));
+            }
+        }
         let path = folder.join("draft.biser");
         if path.try_exists()? {
             let data = project::load(&path)?;
@@ -152,6 +164,7 @@ impl Studio {
             return Err(io::Error::other("Виберіть інше ім’я файлу чернетки"));
         }
         project::write_atomic(&path, &self.bytes()?)?;
+        self.remember(&path);
         self.files.path = Some(path);
         self.files.saved = Some(self.mark());
         self.clear_draft();
@@ -196,29 +209,40 @@ impl Studio {
             self.files.saved = None;
         }
     }
-    fn open_file(&mut self) {
-        if !self.confirm_leave() {
-            return;
+    fn remember(&mut self, path: &std::path::Path) {
+        if let Err(e) = self.files.recent.remember(path.to_owned()) {
+            error(io::Error::other(format!(
+                "Не вдалося оновити список останніх схем. {e}"
+            )));
         }
+    }
+    fn open_file(&mut self) {
         if let Some(path) = FileDialog::new()
             .add_filter("Схема", &["biser"])
             .pick_file()
         {
-            if !path
-                .extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case("biser"))
-                || self.is_draft(&path)
-            {
-                error(io::Error::other("Виберіть файл проєкту .biser"));
-                return;
+            self.open_path(path);
+        }
+    }
+    fn open_path(&mut self, path: PathBuf) {
+        if !self.confirm_leave() {
+            return;
+        }
+        if !path
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("biser"))
+            || self.is_draft(&path)
+        {
+            error(io::Error::other("Виберіть файл проєкту .biser"));
+            return;
+        }
+        match project::load(&path) {
+            Ok(data) => {
+                self.clear_draft();
+                self.remember(&path);
+                self.install(data, Some(path));
             }
-            match project::load(&path) {
-                Ok(data) => {
-                    self.clear_draft();
-                    self.install(data, Some(path));
-                }
-                Err(e) => error(e),
-            }
+            Err(e) => error(e),
         }
     }
     fn print_dialog(&mut self, ui: &Ui) {
@@ -282,6 +306,31 @@ impl Studio {
             if ui.button("Відкрити…    Ctrl+O").clicked() {
                 ui.close();
                 self.open_file();
+            }
+            if !self.files.recent.paths.is_empty() {
+                ui.menu_button("Останні схеми", |ui| {
+                    let mut chosen = None;
+                    for path in &self.files.recent.paths {
+                        if ui
+                            .button(path.file_name().unwrap_or_default().to_string_lossy())
+                            .on_hover_text(path.display().to_string())
+                            .clicked()
+                        {
+                            chosen = Some(path.clone());
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Очистити список").clicked() {
+                        ui.close();
+                        if let Err(e) = self.files.recent.clear() {
+                            error(e);
+                        }
+                    }
+                    if let Some(path) = chosen {
+                        ui.close();
+                        self.open_path(path);
+                    }
+                });
             }
             if ui.button("Зберегти    Ctrl+S").clicked() {
                 ui.close();

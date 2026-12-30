@@ -2,6 +2,7 @@
 mod canvas;
 mod construction;
 mod files;
+mod recent;
 mod release;
 mod sizing;
 mod theme;
@@ -94,7 +95,12 @@ impl Studio {
                 self.editor.assist = true;
                 self.editor.refresh();
             }
-            if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+            if ui.input_mut(|i| {
+                i.consume_key(Modifiers::COMMAND, Key::Y)
+                    || i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+            }) {
+                self.editor.redo();
+            } else if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
                 self.editor.undo();
             }
         }
@@ -205,6 +211,13 @@ mod tests {
         );
         key(&mut studio, Key::Tab, Modifiers::NONE);
         assert!(studio.panels);
+        assert!(studio.editor.colors().len() > original.len());
+        key(&mut studio, Key::Z, Modifiers::COMMAND);
+        assert_eq!(studio.editor.colors(), &original);
+        key(&mut studio, Key::Y, Modifiers::COMMAND);
+        assert!(studio.editor.colors().len() > original.len());
+        key(&mut studio, Key::Z, Modifiers::COMMAND);
+        key(&mut studio, Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
         assert!(studio.editor.colors().len() > original.len());
         key(&mut studio, Key::Z, Modifiers::COMMAND);
         assert_eq!(studio.editor.colors(), &original);

@@ -121,6 +121,16 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn previous_windows_project_round_trip() -> io::Result<()> {
+        let (editor, sizing, arc) = load(Path::new("tests/fixtures/windows-0.1.0.biser"))?;
+        assert_eq!(editor.points().len(), 373);
+        assert_eq!(editor.colors().len(), 312);
+        let bytes = Project::capture(&editor, &sizing, arc).encode()?;
+        let (loaded, _, _) = serde_json::from_slice::<Project>(&bytes)?.open()?;
+        assert_eq!(loaded.colors(), editor.colors());
+        Ok(())
+    }
+    #[test]
     fn round_trip_and_replace() -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("Моя силянка.biser");
