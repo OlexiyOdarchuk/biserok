@@ -236,3 +236,13 @@ The preview and insertion share a motif cached by selection, palette mode
 and target revision. RGB matching uses the photo sampling distance with
 article codes as a tie breaker. Index mode preserves palette letters.
 Insertion reuses the selection placement and undo logic.
+
+## Manual thread walk
+
+route.rs holds the ordered painted points, visit counts, proposed segment
+and independent undo boundaries for a single drawing revision. Nonadjacent
+clicks reuse Connections::path and require explicit acceptance. Repeated
+visits are valid. No thread capacity, technique or fastening is inferred.
+The inspector keeps this state across tab switches and invalidates it on
+revision changes and document replacement. Copying exports row-local
+one-based positions, including empty sites, and per-point pass numbers.

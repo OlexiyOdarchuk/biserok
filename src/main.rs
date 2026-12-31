@@ -14,6 +14,7 @@ mod pattern;
 mod png;
 mod print;
 mod project;
+mod route;
 mod rows;
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 mod update;
