@@ -31,6 +31,35 @@ impl Route {
             future: vec![],
         }
     }
+    pub fn segments(&self) -> Vec<&[Point]> {
+        self.actions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &start)| {
+                let end = self.actions.get(i + 1).copied().unwrap_or(self.steps.len());
+                self.steps.get(start..end)
+            })
+            .collect()
+    }
+    pub fn restore(e: &Editor, segments: Vec<Vec<Point>>) -> Option<Self> {
+        let mut route = Self::new(e);
+        let mut previous = None;
+        for segment in segments {
+            if segment.is_empty() || (previous.is_none() && segment.len() != 1) {
+                return None;
+            }
+            for &p in &segment {
+                if !e.colors().contains_key(&p)
+                    || previous.is_some_and(|q| !route.graph.adjacent(q, p))
+                {
+                    return None;
+                }
+                previous = Some(p);
+            }
+            route.append(&segment);
+        }
+        previous.map(|_| route)
+    }
     pub fn revisited(&self) -> impl Iterator<Item = (&Point, &usize)> {
         self.visits.iter().filter(|(_, n)| **n > 1)
     }

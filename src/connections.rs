@@ -39,6 +39,11 @@ impl Connections {
             }
         }
     }
+    pub fn adjacent(&self, a: Point, b: Point) -> bool {
+        let mut found = false;
+        self.neighbors(a, |p| found |= p == b);
+        found
+    }
     pub fn visit(&self, start: Point, mut take: impl FnMut(Point) -> bool) {
         let mut pending = vec![start];
         while let Some(p) = pending.pop() {

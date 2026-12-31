@@ -1,4 +1,5 @@
 //! The draft route is local to one drawing revision.
+mod storage;
 use super::{Report, Studio, Tab, theme};
 use crate::{
     editor::Editor,
@@ -6,6 +7,78 @@ use crate::{
     route::{Hint, Route},
 };
 use eframe::egui::*;
+
+#[derive(Default)]
+pub(super) struct LocalCopy {
+    path: Option<std::path::PathBuf>,
+    saved: Option<Vec<Point>>,
+    error: String,
+    confirm: bool,
+}
+
+impl LocalCopy {
+    fn controls(&mut self, ui: &mut Ui, path: Option<&std::path::Path>, route: &Route) {
+        let Some(path) = path else {
+            ui.small("Для локального збереження маршруту збережіть схему через Ctrl+S.");
+            return;
+        };
+        if self.path.as_deref() != Some(path) {
+            *self = Self {
+                path: Some(path.to_owned()),
+                ..Default::default()
+            };
+        }
+        let saved = self.saved.as_ref() == Some(&route.steps);
+        if saved {
+            ui.strong("Маршрут збережено локально");
+        } else if ui
+            .add_enabled(
+                !route.steps.is_empty() && route.proposal.is_empty(),
+                Button::new("Зберегти маршрут"),
+            )
+            .on_hover_text("Замінити локальну копію для цієї версії схеми")
+            .clicked()
+        {
+            match storage::save(path, route) {
+                Ok(()) => {
+                    self.saved = Some(route.steps.clone());
+                    self.error.clear();
+                    self.confirm = false;
+                }
+                Err(err) => self.error = format!("Не вдалося зберегти маршрут. {err}"),
+            }
+        }
+        if let Some(saved) = &self.saved {
+            ui.small(format!("Збережено кроків · {}", saved.len()));
+            if self.confirm {
+                ui.label("Видалити локальну копію? Кроки залишаться на полотні.");
+                ui.horizontal(|ui| {
+                    if ui.button("Так, забути").clicked() {
+                        match std::fs::remove_file(path) {
+                            Ok(()) => {
+                                self.saved = None;
+                                self.error.clear();
+                            }
+                            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                                self.saved = None
+                            }
+                            Err(err) => self.error = format!("Не вдалося видалити маршрут. {err}"),
+                        }
+                        self.confirm = false;
+                    }
+                    if ui.button("Залишити").clicked() {
+                        self.confirm = false;
+                    }
+                });
+            } else if ui.button("Забути маршрут…").clicked() {
+                self.confirm = true;
+            }
+        }
+        if !self.error.is_empty() {
+            ui.colored_label(theme::WINE, &self.error);
+        }
+    }
+}
 
 impl Studio {
     pub(in crate::app) fn active_route(&mut self) -> Option<&mut Route> {
@@ -21,7 +94,27 @@ impl Studio {
 }
 
 impl Report {
-    pub(super) fn thread_panel(&mut self, ui: &mut Ui, e: &Editor) {
+    pub(super) fn start_route(&mut self, e: &Editor, path: Option<&std::path::Path>) {
+        self.reset();
+        self.local = LocalCopy {
+            path: path.map(std::path::Path::to_owned),
+            ..Default::default()
+        };
+        if let Some(path) = path {
+            match storage::load(path, e) {
+                Ok(Some(route)) => {
+                    self.local.saved = Some(route.steps.clone());
+                    self.focus = route.steps.last().copied();
+                    self.route = Some(route);
+                    return;
+                }
+                Ok(None) => {}
+                Err(err) => self.local.error = format!("Не вдалося відновити маршрут. {err}"),
+            }
+        }
+        self.route = Some(Route::new(e));
+    }
+    pub(super) fn thread_panel(&mut self, ui: &mut Ui, e: &Editor, path: Option<&std::path::Path>) {
         let Some(route) = self.route.as_mut() else {
             return;
         };
@@ -80,15 +173,14 @@ impl Report {
         {
             ui.ctx().copy_text(route.table(e));
         }
+        self.local.controls(ui, path, route);
         ui.separator();
         ui.small("Зелене кільце — початок, бордове — остання точка. Золоті позначки показують повторні проходи.");
         ui.small(
             "Перевіряється сусідство на сітці. Можливість проходу голки залежить від техніки.",
         );
-        ui.small(
-            "Маршрут зберігається до зміни малюнка або закриття схеми. До файла не записується.",
-        );
-        if ui.button("Завершити й очистити").clicked() {
+        ui.small("Зберігайте зміни маршруту перед редагуванням або закриттям схеми.");
+        if ui.button("Вийти з маршруту").clicked() {
             self.route = None;
         }
     }

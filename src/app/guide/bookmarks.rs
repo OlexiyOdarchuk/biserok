@@ -59,6 +59,16 @@ impl Bookmarks {
         context.update(bytes);
         self.active = context.finish().as_ref().try_into().ok();
     }
+    pub fn route_path(&self) -> Option<PathBuf> {
+        let dir = self.file.as_ref()?.parent()?;
+        let key = self.active?;
+        let name = key
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<Vec<_>>()
+            .join("");
+        Some(dir.join("routes").join(format!("{name}.json")))
+    }
     pub fn current(&self) -> Option<&Position> {
         let key = self.active?;
         self.entries
