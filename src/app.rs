@@ -3,6 +3,7 @@ mod canvas;
 mod construction;
 mod figures;
 mod files;
+mod fringe;
 mod guide;
 mod inspect;
 mod materials;
@@ -18,8 +19,11 @@ mod toolbar;
 use crate::editor::Editor;
 use crate::project::Sizing;
 use eframe::egui::*;
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub(crate) use release::Event as UpdateEvent;
 use release::ReleaseState;
 pub(crate) use release::UpdateWorker;
+pub(crate) type Restart = std::sync::Arc<std::sync::atomic::AtomicBool>;
 
 use theme::PAPER;
 pub(crate) use theme::setup;
@@ -47,10 +51,12 @@ pub(crate) struct Studio {
     log_open: bool,
     help_open: bool,
     status: ReleaseState,
+    restart: Restart,
     sizing: Sizing,
     preview: Option<crate::editor::resize::Preview>,
     construction: construction::History,
     strand_count: u16,
+    fringe: fringe::Settings,
     trim: bool,
     selection: selection::Selection,
     tool: Tool,
@@ -86,11 +92,13 @@ impl Studio {
             trace: None,
             log_open: false,
             help_open: false,
-            status: ReleaseState::Manual,
+            status: ReleaseState::new(None),
+            restart: Default::default(),
             sizing: Sizing::default(),
             preview: None,
             construction: Default::default(),
             strand_count: 3,
+            fringe: Default::default(),
             trim: false,
             selection: Default::default(),
             tool: Tool::Draw,
@@ -113,10 +121,15 @@ impl Studio {
         }
     }
 
-    pub(crate) fn with_window(logo: TextureHandle, worker: Option<UpdateWorker>) -> Self {
+    pub(crate) fn with_window(
+        logo: TextureHandle,
+        worker: Option<UpdateWorker>,
+        restart: Restart,
+    ) -> Self {
         let mut studio = Self {
             logo: Some(logo),
-            status: worker.map_or(ReleaseState::Manual, ReleaseState::Checking),
+            status: ReleaseState::new(worker),
+            restart,
             ..Self::new()
         };
         if let Err(e) = studio.recover() {
@@ -149,7 +162,7 @@ impl Studio {
         self.trace_dialog(ui.ctx());
         let blocked = was_blocked || self.help_open;
         self.color_dialog(ui.ctx());
-        self.status.poll();
+        self.update_banner(ui);
         let can_pick = !self.editor.previewing()
             && self.palette_edit.is_none()
             && !self.guide.active
@@ -290,6 +303,7 @@ impl Studio {
                         ui.add(DragValue::new(&mut self.strand_count).range(1..=100));
                         ui.label("шт.");
                         ui.toggle_value(&mut self.trim, "Зняти одну");
+                        self.fringe_menu(ui);
                         ui.small("Клацніть нижню бісерину силянки");
                     });
                 } else if self.tool == Tool::Select {

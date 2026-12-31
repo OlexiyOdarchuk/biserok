@@ -4,6 +4,7 @@ use crate::completion;
 use crate::pattern::{Grid, HALF, Ink, Point, Strands, attach, bottom};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod fringe;
 pub mod resize;
 pub struct Editor {
     pub revision: u64,

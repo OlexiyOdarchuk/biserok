@@ -14,6 +14,7 @@ type Mark = (u64, Sizing, bool);
 #[derive(Default)]
 pub(super) struct Files {
     pub(super) recent: Recent,
+    pub(super) bookmarks: super::guide::bookmarks::Bookmarks,
     pub(super) print_open: bool,
     pub(super) print: crate::print::Options,
     pub(super) path: Option<PathBuf>,
@@ -104,6 +105,13 @@ impl Studio {
         self.last = None;
         self.fit();
         self.files.saved = path.as_ref().and_then(|_| self.save_mark());
+        self.files.bookmarks.unbind();
+        if let Some(file) = &path {
+            match self.bytes() {
+                Ok(bytes) => self.files.bookmarks.bind(file, &bytes),
+                Err(e) => error(e),
+            }
+        }
         self.files.path = path;
         self.files.observed = Some(self.mark());
         self.files.due = None;
@@ -117,6 +125,12 @@ impl Studio {
         lock.try_lock()
             .map_err(|_| io::Error::other("Чернетка зайнята. У цьому вікні зберігайте вручну."))?;
         self.files.lock = Some(lock);
+        match super::guide::bookmarks::Bookmarks::open(folder.join("bookmarks.json")) {
+            Ok(book) => self.files.bookmarks = book,
+            Err(e) => error(io::Error::other(format!(
+                "Не вдалося прочитати закладки. {e}"
+            ))),
+        }
         let recent = folder.join("recent.json");
         match Recent::load(recent.clone()) {
             Ok(list) => self.files.recent = list,
@@ -185,7 +199,9 @@ impl Studio {
             return Err(io::Error::other("Виберіть інше ім’я файлу чернетки"));
         }
         self.editor.finish_stroke();
-        project::write_atomic(&path, &self.bytes()?)?;
+        let bytes = self.bytes()?;
+        project::write_atomic(&path, &bytes)?;
+        self.files.bookmarks.bind(&path, &bytes);
         self.remember(&path);
         self.files.path = Some(path);
         crate::diagnostics::record("Проєкт збережено");
@@ -193,7 +209,7 @@ impl Studio {
         self.clear_draft();
         Ok(())
     }
-    fn save(&mut self, as_new: bool) -> bool {
+    pub(super) fn save(&mut self, as_new: bool) -> bool {
         let path = if as_new {
             None
         } else {
@@ -248,6 +264,7 @@ impl Studio {
             self.preview = None;
             self.files.print = Default::default();
             self.files.path = None;
+            self.files.bookmarks.unbind();
             self.files.saved = None;
         }
     }
@@ -289,7 +306,7 @@ impl Studio {
     }
     fn print_dialog(&mut self, ui: &Ui) {
         use eframe::egui::{DragValue, Modal, TextEdit};
-        let loom = matches!(self.editor.grid(), crate::pattern::Grid::Loom(..));
+
         let settings = &mut self.files.print;
         let modal = Modal::new(eframe::egui::Id::unique("print-options")).show(ui.ctx(), |ui| {
             ui.set_width(355.);
@@ -310,8 +327,13 @@ impl Studio {
                 &mut settings.rulers,
                 "Нумерація рядів і сітка 5 × 5 для прямокутних схем",
             );
-            if loom {
-                ui.checkbox(&mut settings.rows, "Додати запис кольорів по рядах");
+            ui.checkbox(&mut settings.rows, "Додати запис кольорів по рядах");
+            if settings.rows {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut settings.order.reverse, false, "Зліва");
+                    ui.selectable_value(&mut settings.order.reverse, true, "Справа");
+                    ui.checkbox(&mut settings.order.alternate, "Чергувати");
+                });
             }
             ui.horizontal(|ui| {
                 ui.label("Грамів на 1000 бісерин");
@@ -349,6 +371,8 @@ impl Studio {
     }
     pub(super) fn file_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("Файл", |ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
+            self.status.menu(ui);
             ui.menu_button("Нова схема", |ui| {
                 for (label, grid) in [
                     ("Силянка · 5 ярусів", Grid::uniform(9, 5, 4)),
@@ -424,6 +448,7 @@ impl Studio {
             }
             if ui.button("Експорт у PDF…    Ctrl+P").clicked() {
                 ui.close();
+                self.files.print.order = self.guide.order;
                 self.files.print_open = true;
             }
         })
@@ -449,7 +474,9 @@ impl Studio {
         } else if key(Modifiers::COMMAND, Key::O) {
             self.open_file();
         } else if key(Modifiers::COMMAND, Key::P) {
+            self.files.print.order = self.guide.order;
             self.files.print_open = true;
+            ui.ctx().request_repaint();
         }
         if ui.input(|i| i.viewport().close_requested()) {
             if !self.confirm_leave() {
@@ -482,6 +509,30 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn print_hotkey_inherits_guide_order_without_changing_document() {
+        use eframe::egui::*;
+        let mut app = Studio::new();
+        let ctx = Context::default();
+        crate::app::theme::setup(&ctx);
+        app.start_guide();
+        app.guide.order.alternate = true;
+        app.guide.order.reverse = true;
+        let events = [true, false].map(|pressed| Event::Key {
+            key: Key::P,
+            physical_key: Some(Key::P),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::CTRL | Modifiers::COMMAND,
+        });
+        crate::app::tests::frame(&ctx, &mut app, events.into(), vec![]);
+        assert!(
+            app.files.print_open
+                && app.files.print.order.alternate
+                && app.files.print.order.reverse
+        );
+        assert!(!app.dirty());
+    }
     #[test]
     fn returning_to_saved_state_removes_the_draft_but_a_branch_is_dirty() -> io::Result<()> {
         let folder = tempfile::tempdir()?;

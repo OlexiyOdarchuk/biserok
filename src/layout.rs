@@ -7,6 +7,11 @@ pub enum Layout {
         sy: f32,
         size: (f32, f32),
     },
+    Bow {
+        width: f32,
+        height: f32,
+        sy: f32,
+    },
     Fan {
         span: f32,
         angle: f32,
@@ -47,11 +52,19 @@ impl Layout {
                 outer: inner + size.1,
             };
         }
+        if curved && !matches!(grid, Grid::Tiers(..)) && width > 1 {
+            return Self::Bow {
+                width: size.0,
+                height: size.1,
+                sy,
+            };
+        }
         Self::Flat { sx, sy, size }
     }
     pub fn size(&self) -> (f32, f32) {
         match *self {
             Self::Flat { size, .. } => size,
+            Self::Bow { width, height, .. } => (width, height + width * 0.15),
             Self::Fan {
                 angle,
                 inner,
@@ -63,9 +76,21 @@ impl Layout {
             ),
         }
     }
+    pub fn cell(&self, x: f32, y: f32) -> Option<Point> {
+        let sy = match *self {
+            Self::Flat { sy, .. } | Self::Bow { sy, .. } => sy,
+            Self::Fan { .. } => return None,
+        };
+        let col = x.round() as i32;
+        Some((col, ((y - self.place((col, 0)).1) / sy).round() as i32))
+    }
     pub fn place(&self, (x, y): Point) -> (f32, f32) {
         match *self {
             Self::Flat { sx, sy, .. } => (x as f32 * sx, y as f32 * sy),
+            Self::Bow { width, sy, .. } => {
+                let t = x as f32 / width;
+                (x as f32, y as f32 * sy + 0.6 * width * t * (1. - t))
+            }
             Self::Fan {
                 span, angle, inner, ..
             } => {
@@ -85,6 +110,21 @@ mod tests {
     use super::*;
     use crate::pattern::Tier;
     #[test]
+    fn bowed_strip_raises_both_ends_and_inverts_each_bead() {
+        for grid in [Grid::Loom(31, 7), Grid::Free(31, 1), Grid::Loom(1, 12)] {
+            let layout = Layout::new(&grid, true);
+            if grid.bounds().0 > 1 {
+                assert_eq!(layout.place((0, 0)).1, layout.place((30, 0)).1);
+                assert!(layout.place((15, 0)).1 > layout.place((0, 0)).1);
+            }
+            for p in grid.points() {
+                let (x, y) = layout.place(p);
+                assert_eq!(layout.cell(x, y), Some(p));
+                assert!(y >= 0. && y <= layout.size().1 + 0.0001);
+            }
+        }
+    }
+    #[test]
     fn fan_flare_preserves_axis_and_fits_every_tier() {
         let grid = Grid::Tiers(9, vec![Tier::new(5, 0), Tier::new(7, 3), Tier::new(9, 0)]);
         let fan = Layout::new(&grid, true);
@@ -102,7 +142,7 @@ mod tests {
     }
     #[test]
     fn loom_and_flat_schemes_keep_their_positions() {
-        assert_eq!(Layout::new(&Grid::Loom(8, 1), true).size(), (7., 0.));
+        assert_eq!(Layout::new(&Grid::Loom(8, 1), false).size(), (7., 0.));
         assert_eq!(
             Layout::new(&Grid::uniform(3, 2, 4), false).place((HALF, 4)),
             (3., 4.)

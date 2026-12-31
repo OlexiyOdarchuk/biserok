@@ -157,9 +157,13 @@ paint is copied by offset into a fresh map to avoid overwriting old colors
 during a move. Deleting the right or bottom edge is a separate command.
 
 rows.rs compresses positions into runs by row and preserves empty slots.
-The PDF loom instructions and the read-only guide use the same run labels.
-The guide remembers its row in the current session and restores the editor
-view when closed. This horizontal ordering does not model a thread route.
+The PDF row instructions and the read-only guide use the same run labels.
+The guide restores the editor view when closed. Explicit local bookmarks
+store a row, optional group range and reading order in bookmarks.json,
+under the draft lock. Up to 32 entries are keyed by SHA-256 of the canonical
+path, a zero separator and the encoded project. The existing ring dependency
+is now used across desktop targets for this identifier. No path, image or
+project data is copied into the bookmark store. This horizontal ordering does not model a thread route.
 
 A tier's signed pairs field in v3 is the difference from neckline width
 in units of two diamonds. Tier zero always has zero pairs. The largest
@@ -192,3 +196,15 @@ The independent PDF option labels document rows across tile boundaries.
 Neither setting belongs to the project. Color exchange uses one fragment
 computed from the original color map. Stamp placement preserves the staged
 motif only after its own edits. Each click commits one history entry.
+
+Windows progress comes from bounded streaming reads, with a byte count
+when the response has no declared length. The download worker reports
+readiness only after verification and staging. The restart action requires
+successful saving of dirty work, closes the UI and lets the existing cache
+launcher verify the package again after eframe returns.
+
+The bow view raises both ends of a rectangular strip with a symmetric
+parabolic offset. Rendering and pointer inversion use the same offset.
+Growing upward translates ink and retains turn beads at the neckline.
+Fringe generation uses last-tier tips only and skips existing strands.
+Each operation records one geometry and color change without a format bump.

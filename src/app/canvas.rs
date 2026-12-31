@@ -388,19 +388,7 @@ impl Studio {
             && step > 0.
         {
             let delta = (pos - origin) / step;
-            let p = (
-                delta.x.round() as i32,
-                (delta.y
-                    / if matches!(grid, Grid::Loom(..)) {
-                        0.82
-                    } else {
-                        1.
-                    })
-                .round() as i32,
-            );
-            if points.contains(&p) {
-                target = Some(p);
-            }
+            target = layout.cell(delta.x, delta.y).filter(|p| points.contains(p));
         }
         if self.tool == Tool::Line
             && let Some(start) = self.figures.anchor()

@@ -111,6 +111,62 @@ impl Editor {
         ) {
             return false;
         }
+        self.commit_resize(points, colors, strands);
+        true
+    }
+    pub fn can_grow_top(&self) -> bool {
+        !self.previewing()
+            && match &self.grid {
+                Grid::Tiers(_, tiers) => tiers.len() < 12,
+                Grid::Loom(_, h) | Grid::Free(_, h) => *h < 300,
+            }
+    }
+    pub fn grow_top(&mut self) -> bool {
+        if !self.can_grow_top() {
+            return false;
+        }
+        let mut next = self.grid.clone();
+        let offset = match &mut next {
+            Grid::Loom(_, h) | Grid::Free(_, h) => {
+                *h += 1;
+                1
+            }
+            Grid::Tiers(_, tiers) => {
+                let Some(first) = tiers.first_mut() else {
+                    return false;
+                };
+                let top = *first;
+                first.turn = 0;
+                tiers.insert(0, top);
+                top.size - 1
+            }
+        };
+        let mut points = next.points();
+        let strands = self.strands().clone();
+        if !attach(&mut points, &strands) {
+            return false;
+        }
+        let mut colors = BTreeMap::new();
+        for (&(x, y), &color) in self.colors() {
+            // Beads between the upper tips stay on the new neckline.
+            let turn = matches!(next, Grid::Tiers(..))
+                && y == 0
+                && x % (2 * crate::pattern::HALF) != crate::pattern::HALF;
+            let p = (x, if turn { 0 } else { y + offset });
+            if !points.contains(&p) || colors.insert(p, color).is_some() {
+                return false;
+            }
+        }
+        self.draft = next;
+        self.commit_resize(points, colors, strands);
+        true
+    }
+    fn commit_resize(
+        &mut self,
+        points: BTreeSet<Point>,
+        colors: BTreeMap<Point, usize>,
+        strands: Strands,
+    ) {
         self.ink.finish();
         let previous: Vec<_> = self
             .colors()
@@ -129,13 +185,65 @@ impl Editor {
         self.grid.clone_from(&self.draft);
         self.points = points;
         self.clear_suggestions();
-        true
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pattern::{HALF, Tier};
+    #[test]
+    fn adding_space_above_moves_ink_and_strands_as_one_undoable_edit() {
+        for grid in [Grid::Loom(3, 2), Grid::Free(3, 2), Grid::uniform(3, 2, 3)] {
+            let mut e = Editor::demo();
+            e.draft = grid.clone();
+            e.create();
+            if matches!(grid, Grid::Tiers(..)) {
+                assert!(e.add_strand((HALF, 8), 3, 2));
+            }
+            e.stroke(e.points().clone(), Some(1), None);
+            e.finish_stroke();
+            let old = e.colors().clone();
+            let offset = if matches!(grid, Grid::Tiers(..)) {
+                4
+            } else {
+                1
+            };
+            assert!(e.grow_top());
+            assert_eq!(e.colors().len(), old.len());
+            for (&(x, y), c) in &old {
+                assert_eq!(e.colors().get(&(x, y + offset)), Some(c));
+            }
+            e.undo();
+            assert_eq!(e.colors(), &old);
+            assert!(e.grid() == &grid);
+            e.redo();
+            assert!(e.colors().keys().all(|p| e.points().contains(p)));
+        }
+    }
+    #[test]
+    fn upper_edge_limits_and_top_turns() {
+        let mut e = Editor::demo();
+        e.draft = Grid::Tiers(
+            3,
+            vec![Tier {
+                turn: 1,
+                ..Tier::new(5, 0)
+            }],
+        );
+        e.create();
+        e.stroke([(2 * HALF, 0)], Some(3), None);
+        assert!(e.grow_top());
+        assert_eq!(e.colors().get(&(2 * HALF, 0)), Some(&3));
+        for grid in [
+            Grid::Loom(2, 300),
+            Grid::Free(2, 300),
+            Grid::uniform(3, 12, 3),
+        ] {
+            e.draft = grid;
+            e.create();
+            assert!(!e.grow_top());
+        }
+    }
     #[test]
     fn widening_a_single_tier_keeps_ink_and_strands_centered() {
         let mut e = Editor::demo();

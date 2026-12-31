@@ -4,6 +4,50 @@ use semver::Version;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub mod windows;
 
+fn read_package(
+    mut input: impl std::io::Read,
+    limit: u64,
+    total: Option<u64>,
+    mut progress: impl FnMut(u64),
+) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error, ErrorKind};
+    if total.is_some_and(|n| n > limit) {
+        return Err(Error::other("package exceeds limit"));
+    }
+    let mut result = Vec::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut reported = 0;
+    loop {
+        let count = match input.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let length = result.len() as u64 + count as u64;
+        if length > limit || total.is_some_and(|size| length > size) {
+            return Err(Error::other("package exceeds limit"));
+        }
+        result.extend_from_slice(
+            buffer
+                .get(..count)
+                .ok_or_else(|| Error::other("invalid read size"))?,
+        );
+        if length - reported >= 65536 {
+            progress(length);
+            reported = length;
+        }
+    }
+    let length = result.len() as u64;
+    if total.is_some_and(|n| n != length) || length == 0 {
+        return Err(ErrorKind::UnexpectedEof.into());
+    }
+    if length != reported {
+        progress(length);
+    }
+    Ok(result)
+}
+
 fn candidate(text: &str, current: &str) -> Option<Version> {
     let v = Version::parse(text).ok()?;
     (v.pre.is_empty() && v.build.is_empty() && v > Version::parse(current).ok()?).then_some(v)
@@ -29,6 +73,18 @@ mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
+    #[test]
+    fn streaming_never_exceeds_limit_or_accepts_truncation() {
+        let mut progress = Vec::new();
+        let bytes = vec![7u8; 150000];
+        let result = read_package(bytes.as_slice(), 150000, Some(150000), |n| progress.push(n));
+        assert_eq!(result.ok(), Some(bytes.clone()));
+        assert_eq!(progress.last(), Some(&150000));
+        assert!(progress.windows(2).all(|pair| pair.first() < pair.last()));
+        assert!(read_package(bytes.as_slice(), 149999, None, |_| {}).is_err());
+        assert!(read_package(bytes.as_slice(), 200000, Some(150001), |_| {}).is_err());
+        assert!(read_package(bytes.as_slice(), 200000, None, |_| {}).is_ok());
+    }
     #[test]
     fn only_newer_stable_versions_are_candidates() {
         for text in [

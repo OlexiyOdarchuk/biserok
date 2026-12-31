@@ -6,6 +6,16 @@ pub struct Run {
     pub count: usize,
     pub columns: std::ops::RangeInclusive<i32>,
 }
+#[derive(Default, Clone, Copy)]
+pub struct Order {
+    pub reverse: bool,
+    pub alternate: bool,
+}
+impl Order {
+    pub fn right(self, index: usize) -> bool {
+        self.reverse ^ (self.alternate && index % 2 == 1)
+    }
+}
 #[derive(Default)]
 pub struct Rows(Vec<Vec<Run>>);
 impl Rows {
@@ -37,6 +47,25 @@ impl Rows {
             }
         }
         rows
+    }
+    pub fn table(&self, order: Order) -> String {
+        let mut text = String::from("Ряд\tНапрям\tГрупи");
+        for index in 0..self.len() {
+            let right = order.right(index);
+            let direction = if right {
+                "Справа наліво"
+            } else {
+                "Зліва направо"
+            };
+            let groups = self
+                .at(index, right)
+                .iter()
+                .map(Run::label)
+                .collect::<Vec<_>>()
+                .join("  ");
+            text.push_str(&format!("\n{}\t{direction}\t{groups}", index + 1));
+        }
+        text
     }
     pub fn len(&self) -> usize {
         self.0.len()

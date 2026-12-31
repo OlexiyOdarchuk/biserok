@@ -36,6 +36,8 @@ fn main() -> eframe::Result {
             .with_min_inner_size([760., 460.]),
         ..Default::default()
     };
+    let restart = app::Restart::default();
+    let requested = std::sync::Arc::clone(&restart);
     eframe::run_native(
         "БісерОК",
         options,
@@ -48,7 +50,15 @@ fn main() -> eframe::Result {
             let logo = cc
                 .egui_ctx
                 .load_texture("biser-ok", logo, TextureOptions::LINEAR);
-            Ok(Box::new(app::Studio::with_window(logo, worker)))
+            Ok(Box::new(app::Studio::with_window(logo, worker, requested)))
         }),
-    )
+    )?;
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if restart.load(std::sync::atomic::Ordering::Acquire) && !update::windows::launch_cached() {
+        rfd::MessageDialog::new()
+            .set_title("БісерОК")
+            .set_description("Оновлення не вдалося запустити. Відкрийте БісерОК знову.")
+            .show();
+    }
+    Ok(())
 }

@@ -173,25 +173,24 @@ pub struct Options {
     pub author: String,
     pub cover: bool,
     pub rows: bool,
+    pub order: crate::rows::Order,
     pub rulers: bool,
     pub grams_per_thousand: f32,
 }
 
-fn row_lines(e: &Editor) -> Vec<String> {
+fn row_lines(e: &Editor, order: crate::rows::Order) -> Vec<String> {
     let mut lines = Vec::new();
-    if !matches!(e.grid(), Grid::Loom(..)) {
-        return lines;
-    }
+
     let rows = crate::rows::Rows::new(e);
     for y in 0..rows.len() {
         let runs: Vec<_> = rows
-            .at(y, false)
+            .at(y, order.right(y))
             .iter()
             .map(crate::rows::Run::label)
             .collect();
         for (i, chunk) in runs.chunks(20).enumerate() {
             let prefix = if i == 0 {
-                (y + 1).to_string()
+                format!("{} {}", y + 1, if order.right(y) { "<" } else { ">" })
             } else {
                 "+".into()
             };
@@ -283,7 +282,11 @@ pub fn render(e: &Editor, options: &Options) -> io::Result<Vec<u8>> {
     let pages = Ref::new(2);
     let page_id = |i: i32| Ref::new(4 + i * 2);
     pdf.catalog(Ref::new(1)).pages(pages);
-    let lines = if options.rows { row_lines(e) } else { vec![] };
+    let lines = if options.rows {
+        row_lines(e, options.order)
+    } else {
+        vec![]
+    };
     let first = i32::from(options.cover);
     let total = first + n + lines.len().div_ceil(25) as i32;
     pdf.pages(pages).kids((0..total).map(page_id)).count(total);
@@ -347,7 +350,7 @@ pub fn render(e: &Editor, options: &Options) -> io::Result<Vec<u8>> {
             32.,
             523.,
             11.,
-            "Ряди зверху вниз, читати зліва направо. A3 — три бісерини A, -2 — два пропуски, + — продовження.",
+            "Ряди згори вниз. > зліва направо, < справа наліво. A3 — три бісерини A, -2 — два пропуски, + — продовження.",
         );
         for (k, line) in chunk.iter().enumerate() {
             label(&mut c, 32., 499. - k as f32 * 16., 10., line);
@@ -394,8 +397,33 @@ mod tests {
         e.draft = Grid::Loom(5, 2);
         e.create();
         e.stroke([(0, 0), (1, 0), (4, 0)], Some(2), None);
-        assert_eq!(row_lines(&e), ["1   C2  -2  C1", "2   -5"]);
-        assert!(row_lines(&Editor::demo()).is_empty());
+        assert_eq!(
+            row_lines(&e, Default::default()),
+            ["1 >   C2  -2  C1", "2 >   -5"]
+        );
+        assert_eq!(row_lines(&Editor::demo(), Default::default()).len(), 25);
+    }
+    #[test]
+    fn printed_rows_follow_reading_order_and_continue_long_sequences() {
+        let mut e = Editor::demo();
+        e.draft = Grid::Free(21, 2);
+        e.create();
+        e.stroke([(0, 0), (1, 0)], Some(1), None);
+        for i in 0..21 {
+            e.stroke([(i, 1)], Some(i as usize % 2), None);
+        }
+        let order = crate::rows::Order {
+            reverse: true,
+            alternate: true,
+        };
+        let lines = row_lines(&e, order);
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines.first().map(String::as_str), Some("1 <   -19  B2"));
+        assert!(lines.get(1).is_some_and(|l| l.starts_with("2 >   A1  B1")));
+        assert_eq!(lines.last().map(String::as_str), Some("+   A1"));
+        let table = crate::rows::Rows::new(&e).table(order);
+        assert!(table.contains("1\tСправа наліво\t-19  B2"));
+        assert!(table.contains("2\tЗліва направо\tA1  B1"));
     }
     #[test]
     fn paper_tiles_cover_all_beads_once() {

@@ -1,8 +1,5 @@
 use super::Studio;
-use super::{
-    ReleaseState,
-    theme::{self, *},
-};
+use super::theme::{self, *};
 use crate::{completion, pattern::Grid};
 use eframe::egui::*;
 impl Studio {
@@ -147,6 +144,14 @@ impl Studio {
                         self.start_guide();
                         ui.ctx().request_repaint();
                     }
+                    if ui.available_width() > 495.
+                        && ui
+                            .toggle_value(&mut self.curved, "Дуга")
+                            .on_hover_text("F4 · Підняти краї схеми")
+                            .changed()
+                    {
+                        self.fit();
+                    }
                     ui.separator();
                     if ui.available_width() > 590. {
                         ui.label(match self.editor.draft {
@@ -186,8 +191,14 @@ impl Studio {
                             "https://github.com/OlexiyOdarchuk/biserok/releases",
                         )
                         .on_hover_text(self.status.hint());
-                        if matches!(self.status, ReleaseState::Ready(_)) {
-                            ui.strong("Є оновлення").on_hover_text(self.status.hint());
+                        if self.status.ready()
+                            && self.status.later
+                            && ui
+                                .button("Оновити")
+                                .on_hover_text(self.status.hint())
+                                .clicked()
+                        {
+                            self.status.later = false;
                         }
                         if self.dirty() {
                             let (rect, response) =

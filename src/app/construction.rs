@@ -156,7 +156,7 @@ impl Studio {
                 }
             }
         });
-        if matches!(draft, Grid::Tiers(..)) {
+        {
             ui.horizontal(|ui| {
                 ui.label("Вигляд");
                 let flat = ui.selectable_value(&mut curved, false, "Прямо").changed();
@@ -168,6 +168,23 @@ impl Studio {
                     self.fit();
                 }
             });
+        }
+        let mesh = matches!(draft, Grid::Tiers(..));
+        if ui
+            .add_enabled(
+                self.editor.can_grow_top() && draft == self.editor.draft,
+                Button::new(if mesh {
+                    "+ Ярус угорі"
+                } else {
+                    "+ Ряд угорі"
+                }),
+            )
+            .on_hover_text("Зсунути малюнок униз, зберігши кольори й низки")
+            .clicked()
+            && self.editor.grow_top()
+        {
+            self.fit();
+            return;
         }
         if matches!(draft, Grid::Free(..)) {
             ui.small("Наносьте бісерини довільно. Порожні місця видно лише під курсором.");
