@@ -171,10 +171,21 @@ impl Studio {
             .min(40.)
             * self.zoom;
         if reading && self.guide.follow {
-            let (_, y) = layout.place((grid.bounds().0 / 2, self.guide.index as i32));
-            let offset = (y - size.y / 2.) * step;
-            if (offset + self.pan.y).abs() > rect.height() * 0.4 {
-                self.pan.y = -offset;
+            let column = self
+                .guide
+                .focus
+                .as_ref()
+                .map_or(grid.bounds().0 / 2, |cols| {
+                    i32::midpoint(*cols.start(), *cols.end())
+                });
+            let (x, y) = layout.place((column, self.guide.index as i32));
+            let offset = (vec2(x, y) - size / 2.) * step;
+            let outside = |delta: f32, extent: f32| delta.abs() + step * 0.5 > extent / 2.;
+            if outside(offset.y + self.pan.y, rect.height()) {
+                self.pan.y = -offset.y;
+            }
+            if self.guide.focus.is_some() && outside(offset.x + self.pan.x, rect.width()) {
+                self.pan.x = -offset.x;
             }
             self.guide.follow = false;
         }
@@ -248,9 +259,18 @@ impl Studio {
             if reading {
                 if response.clicked() && hovered {
                     self.guide.index = point.1 as usize;
+                    self.guide.focus = None;
                     ui.ctx().request_repaint();
                 }
-                bead.guide(point.1 == self.guide.index as i32, free);
+                bead.guide(
+                    point.1 == self.guide.index as i32
+                        && self
+                            .guide
+                            .focus
+                            .as_ref()
+                            .is_none_or(|cols| cols.contains(&point.0)),
+                    free,
+                );
                 continue;
             }
             if inspecting && let Some(report) = &mut self.report {

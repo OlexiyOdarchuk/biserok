@@ -4,6 +4,7 @@ use crate::editor::Editor;
 pub struct Run {
     pub color: Option<usize>,
     pub count: usize,
+    pub columns: std::ops::RangeInclusive<i32>,
 }
 #[derive(Default)]
 pub struct Rows(Vec<Vec<Run>>);
@@ -26,8 +27,13 @@ impl Rows {
                 && last.color == color
             {
                 last.count += 1;
+                last.columns = *last.columns.start()..=p.0;
             } else {
-                runs.push(Run { color, count: 1 });
+                runs.push(Run {
+                    color,
+                    count: 1,
+                    columns: p.0..=p.0,
+                });
             }
         }
         rows
@@ -88,7 +94,8 @@ mod tests {
             rows.at(6, false),
             [Run {
                 color: Some(7),
-                count: 1
+                count: 1,
+                columns: HALF..=HALF
             }]
         );
     }

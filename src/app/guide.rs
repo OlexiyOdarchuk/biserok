@@ -10,6 +10,7 @@ pub(super) struct Guide {
     reverse: bool,
     alternate: bool,
     pub follow: bool,
+    pub focus: Option<std::ops::RangeInclusive<i32>>,
     saved_view: (f32, Vec2),
 }
 impl Studio {
@@ -26,12 +27,14 @@ impl Studio {
         guide.rows = Rows::new(&self.editor);
         guide.index = guide.index.min(guide.rows.len().saturating_sub(1));
         guide.active = true;
+        guide.focus = None;
         guide.follow = true;
         self.fit();
     }
     pub(super) fn read_rows(&mut self, ui: &mut Ui) {
         let guide = &mut self.guide;
         let mut close = false;
+        let mut advance = None;
         let mut fit = false;
         let max = guide.rows.len().saturating_sub(1);
         let mut index = guide.index;
@@ -42,6 +45,11 @@ impl Studio {
                 }
                 if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
                     index = (index + 1).min(max);
+                }
+                if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                    advance = Some(true);
+                } else if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+                    advance = Some(false);
                 }
                 close = i.consume_key(Modifiers::NONE, Key::Escape)
                     || i.consume_key(Modifiers::NONE, Key::F6);
@@ -94,10 +102,26 @@ impl Studio {
                         .desired_height(5.),
                 );
             });
-        guide.follow |= index != guide.index;
+        if index != guide.index {
+            guide.focus = None;
+            guide.follow = true;
+        }
         guide.index = index;
         let right = guide.reverse ^ (guide.alternate && index % 2 == 1);
         let runs = guide.rows.at(index, right);
+        if let Some(forward) = advance {
+            let current = runs
+                .iter()
+                .position(|r| guide.focus.as_ref() == Some(&r.columns));
+            let last = runs.len().saturating_sub(1);
+            let next = if forward {
+                current.map_or(0, |n| (n + 1).min(last))
+            } else {
+                current.map_or(last, |n| n.saturating_sub(1))
+            };
+            guide.focus = runs.get(next).map(|r| r.columns.clone());
+            guide.follow = true;
+        }
         let palette = theme::swatches(&self.editor);
         Panel::bottom("row-colors")
             .frame(Frame::NONE.fill(Color32::WHITE).inner_margin(12))
@@ -119,7 +143,21 @@ impl Studio {
                         let text = runs.iter().map(Run::label).collect::<Vec<_>>().join("  ");
                         ui.ctx().copy_text(format!("Ряд {}   {text}", index + 1));
                     }
-                    ui.small("Порядок на схемі. Маршрут нитки залежить від техніки.");
+                    if ui
+                        .selectable_label(guide.focus.is_none(), "Весь ряд")
+                        .on_hover_text("Клацніть групу або гортайте групи стрілками вліво й вправо")
+                        .clicked()
+                    {
+                        guide.focus = None;
+                    }
+                    if let Some(n) = runs
+                        .iter()
+                        .position(|r| guide.focus.as_ref() == Some(&r.columns))
+                    {
+                        ui.strong(format!("Група {} із {}", n + 1, runs.len()));
+                    } else {
+                        ui.small("Хід нитки залежить від техніки.");
+                    }
                 });
                 ScrollArea::horizontal()
                     .id_salt(("row", index, right))
@@ -138,13 +176,24 @@ impl Studio {
                                     |i| char::from(b'A' + i as u8).to_string(),
                                 );
                                 let text = format!("{name} × {}", run.count);
+                                let selected = guide.focus.as_ref() == Some(&run.columns);
                                 let item = ui.add(
                                     Button::new(theme::bold(&text, 17.).color(ink))
-                                        .sense(Sense::hover())
                                         .fill(c)
-                                        .stroke(Stroke::new(1., theme::LINE))
+                                        .stroke(if selected {
+                                            Stroke::new(3., ink)
+                                        } else {
+                                            Stroke::new(1., theme::LINE)
+                                        })
                                         .min_size(vec2(64., 37.)),
                                 );
+                                if selected && advance.is_some() {
+                                    item.scroll_to_me(Some(Align::Center));
+                                }
+                                if item.clicked() {
+                                    guide.focus = (!selected).then(|| run.columns.clone());
+                                    guide.follow = true;
+                                }
                                 if let Some(s) =
                                     run.color.and_then(|i| self.editor.palette().0.get(i))
                                 {
@@ -178,6 +227,26 @@ impl Studio {
 mod tests {
     use super::*;
     #[test]
+    fn fitted_rows_never_push_the_drawing_out_of_view() {
+        let mut s = Studio::new();
+        let ctx = Context::default();
+        theme::setup(&ctx);
+        s.start_guide();
+        for index in [0, 9, 24] {
+            s.guide.index = index;
+            s.guide.follow = true;
+            let mut out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 460.))),
+                    ..Default::default()
+                },
+                |ui| s.show(ui),
+            );
+            out.textures_delta.clear();
+            assert_eq!(s.pan, Vec2::ZERO);
+        }
+    }
+    #[test]
     fn guide_shortcuts_do_not_edit_and_resume_at_the_last_row() {
         let mut studio = Studio::new();
         studio.editor.draft = crate::pattern::Grid::Loom(4, 3);
@@ -207,8 +276,19 @@ mod tests {
         };
         press(&mut studio, Key::F6, Modifiers::NONE);
         assert!(studio.guide.active);
+        press(&mut studio, Key::ArrowDown, Modifiers::NONE);
+        press(&mut studio, Key::ArrowRight, Modifiers::NONE);
+        assert_eq!(studio.guide.focus, Some(0..=0));
+        press(&mut studio, Key::ArrowRight, Modifiers::NONE);
+        assert_eq!(studio.guide.focus, Some(1..=1));
+        press(&mut studio, Key::ArrowRight, Modifiers::NONE);
+        press(&mut studio, Key::ArrowRight, Modifiers::NONE);
+        assert_eq!(studio.guide.focus, Some(2..=3));
+        press(&mut studio, Key::ArrowLeft, Modifiers::NONE);
+        assert_eq!(studio.guide.focus, Some(1..=1));
         press(&mut studio, Key::ArrowUp, Modifiers::NONE);
         assert_eq!(studio.guide.index, 0);
+        assert_eq!(studio.guide.focus, None);
         for _ in 0..4 {
             press(&mut studio, Key::ArrowDown, Modifiers::NONE);
         }
