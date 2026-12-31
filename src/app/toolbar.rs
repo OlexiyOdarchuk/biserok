@@ -249,9 +249,7 @@ impl Studio {
                             (Tool::Strand, "Низка"),
                             (Tool::Pan, "Рука"),
                         ] {
-                            if matches!(tool, Tool::Line | Tool::Fill)
-                                && matches!(self.editor.grid(), Grid::Tiers(..))
-                            {
+                            if tool == Tool::Line && matches!(self.editor.grid(), Grid::Tiers(..)) {
                                 continue;
                             }
                             if tool == Tool::Strand
@@ -261,6 +259,9 @@ impl Studio {
                             }
                             if theme::tool(ui, tool, self.tool == tool, label).clicked() {
                                 self.tool = tool;
+                                if self.tab == super::inspect::Tab::Links {
+                                    self.tab = Default::default();
+                                }
                             }
                         }
                         ui.separator();

@@ -47,12 +47,13 @@ impl Editor {
         if !self.previewing() || next.points.is_empty() || !compatible(&self.grid, &self.draft) {
             return next;
         }
+        let shift = self.draft.neck_offset() - self.grid.neck_offset();
         let mut changes = BTreeMap::new();
         for (&x, &count) in self.strands() {
             if let Some(old) = bottom(self.points(), x) {
-                let base = bottom(&next.points, x);
+                let base = bottom(&next.points, x + shift);
                 if base.is_some() {
-                    next.strands.insert(x, count);
+                    next.strands.insert(x + shift, count);
                 }
                 changes.insert(x, (old - i32::from(count), base));
             }
@@ -62,19 +63,24 @@ impl Editor {
                 && y > base
             {
                 if let Some(new) = new {
-                    next.colors.insert((x, new + (y - base)), c);
+                    next.colors.insert((x + shift, new + (y - base)), c);
                 }
-            } else if next.points.contains(&(x, y)) {
-                next.colors.insert((x, y), c);
+            } else if next.points.contains(&(x + shift, y)) {
+                next.colors.insert((x + shift, y), c);
             }
         }
         let shortened = self.grid.bounds().0 > self.draft.bounds().0
             || self.grid.bounds().1 > self.draft.bounds().1;
-        let turn_removed = matches!((&self.grid,&self.draft),(Grid::Tiers(_,a),Grid::Tiers(_,b)) if a.first().zip(b.first()).is_some_and(|(a,b)|a.turn!=0 && a.turn!=b.turn));
+        let tier_reduced = match (&self.grid, &self.draft) {
+            (Grid::Tiers(w, a), Grid::Tiers(v, b)) => a.iter().zip(b).any(|(old, new)| {
+                old.width(*w) > new.width(*v) || (old.turn != 0 && old.turn != new.turn)
+            }),
+            _ => false,
+        };
         let lost = self.colors().len() - next.colors.len();
         if attach(&mut next.points, &next.strands) {
             next.action = if shortened
-                || turn_removed
+                || tier_reduced
                 || lost > 0
                 || self.strands().len() != next.strands.len()
             {
@@ -130,6 +136,38 @@ impl Editor {
 mod tests {
     use super::*;
     use crate::pattern::{HALF, Tier};
+    #[test]
+    fn widening_a_single_tier_keeps_ink_and_strands_centered() {
+        let mut e = Editor::demo();
+        e.draft = Grid::uniform(3, 2, 3);
+        e.create();
+        e.stroke([(HALF, 0), (3 * HALF, 4)], Some(2), None);
+        e.finish_stroke();
+        assert!(e.add_strand((HALF, 8), 2, 3));
+        let before = e.colors().clone();
+        e.draft = Grid::Tiers(
+            3,
+            vec![
+                Tier::new(5, 0),
+                Tier {
+                    pairs: 1,
+                    ..Tier::new(5, 0)
+                },
+            ],
+        );
+        assert!(e.extend());
+        assert_eq!(e.colors().len(), 4);
+        for (&(x, y), c) in &before {
+            assert_eq!(e.colors().get(&(x + 2 * HALF, y)), Some(c));
+        }
+        assert_eq!(e.strands().get(&(3 * HALF)), Some(&2));
+        e.undo();
+        assert_eq!(e.colors(), &before);
+        e.redo();
+        e.draft = Grid::uniform(3, 2, 3);
+        assert!(e.crop());
+        assert_eq!(e.colors(), &before);
+    }
     #[test]
     fn widening_adds_whole_diamonds_and_preserves_the_shared_edge() {
         let mut e = Editor::demo();

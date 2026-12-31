@@ -6,6 +6,9 @@ pub const HALF: i32 = 2520;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq)]
 pub struct Tier {
     pub size: i32,
+    // Signed number of additional diamonds on each side of the neckline.
+    #[serde(default)]
+    pub pairs: i8,
     pub bridge: i32,
     #[serde(default, skip_serializing_if = "skip_zero")]
     pub turn: u8,
@@ -14,9 +17,19 @@ fn skip_zero(n: &u8) -> bool {
     *n == 0
 }
 impl Tier {
+    pub fn width(self, neck: i32) -> i32 {
+        neck + 2 * i32::from(self.pairs)
+    }
+    pub fn neck_range(tiers: &[Self]) -> (i32, i32) {
+        tiers.iter().fold((1, 60), |(low, high), tier| {
+            let extra = 2 * i32::from(tier.pairs);
+            (low.max(1 - extra), high.min(60 - extra))
+        })
+    }
     pub fn new(size: i32, bridge: i32) -> Self {
         Self {
             size,
+            pairs: 0,
             bridge,
             turn: 0,
         }
@@ -39,11 +52,25 @@ impl Grid {
         };
         Self::Tiers(w, rows)
     }
+    pub fn neck_offset(&self) -> i32 {
+        match self {
+            Self::Tiers(_, rows) => {
+                rows.iter()
+                    .map(|t| i32::from(t.pairs))
+                    .max()
+                    .unwrap_or(0)
+                    .max(0)
+                    * 2
+                    * HALF
+            }
+            _ => 0,
+        }
+    }
     pub fn bounds(&self) -> Point {
         match self {
             Self::Loom(w, h) | Self::Free(w, h) => (w - 1, h - 1),
             Self::Tiers(w, rows) => (
-                2 * w * HALF,
+                2 * w * HALF + 2 * self.neck_offset(),
                 rows.iter()
                     .map(|r| r.size - 1 + r.bridge + i32::from(r.bridge > 0))
                     .sum(),
@@ -51,43 +78,62 @@ impl Grid {
         }
     }
 
+    // Emit the same segments for geometry, fill and connectivity diagnostics.
+    pub fn mesh_edges(&self, mut edge: impl FnMut(Point, Point)) {
+        let Self::Tiers(w, rows) = self else { return };
+        if !(1..=60).contains(w)
+            || rows.len() > 12
+            || rows.iter().enumerate().any(|(i, t)| {
+                !(3..=19).contains(&t.size)
+                    || t.size % 2 == 0
+                    || !(0..=100).contains(&t.bridge)
+                    || (i == 0 && (t.bridge != 0 || t.pairs != 0))
+                    || !(1..=60).contains(&t.width(*w))
+                    || t.turn > 8
+                    || (i > 0 && t.turn > 0)
+            })
+        {
+            return;
+        }
+        let mut top = 0;
+        let mut previous = 0..0;
+        let offset = self.neck_offset() / (2 * HALF);
+        for t in rows {
+            let r = t.size / 2;
+            let left = offset - i32::from(t.pairs);
+            let span = left..left + t.width(*w);
+            let start = top + t.bridge + i32::from(t.bridge > 0);
+            for x in span.clone() {
+                let center = (2 * x + 1) * HALF;
+                if t.turn > 0 && x + 1 < span.end {
+                    let spacing = 2 * HALF / (i32::from(t.turn) + 1);
+                    for n in 0..=i32::from(t.turn) {
+                        edge((center + n * spacing, 0), (center + (n + 1) * spacing, 0));
+                    }
+                }
+                if previous.contains(&x) {
+                    for y in top..start {
+                        edge((center, y), (center, y + 1));
+                    }
+                }
+                for side in [-1, 1] {
+                    let bead = |y: i32| (center + side * (r - (y - r).abs()) * HALF / r, start + y);
+                    for y in 0..2 * r {
+                        edge(bead(y), bead(y + 1));
+                    }
+                }
+            }
+            previous = span;
+            top = start + 2 * r;
+        }
+    }
     pub fn points(&self) -> BTreeSet<Point> {
         let mut points = BTreeSet::new();
         match self {
-            Self::Tiers(w, rows) if (1..=60).contains(w) && rows.len() <= 12 => {
-                let mut top = 0;
-                for (i, t) in rows.iter().enumerate() {
-                    if !(3..=19).contains(&t.size)
-                        || t.size % 2 == 0
-                        || !(0..=100).contains(&t.bridge)
-                        || (i == 0 && t.bridge != 0)
-                        || t.turn > 8
-                        || (i > 0 && t.turn > 0)
-                    {
-                        return BTreeSet::new();
-                    }
-                    let r = t.size / 2;
-                    for x in 0..*w {
-                        let center = (2 * x + 1) * HALF;
-                        if x + 1 < *w {
-                            for n in 1..=i32::from(t.turn) {
-                                points.insert((center + 2 * HALF * n / (i32::from(t.turn) + 1), 0));
-                            }
-                        }
-                        for n in 1..=t.bridge {
-                            points.insert((center, top + n));
-                        }
-                        let mid = top + t.bridge + i32::from(t.bridge > 0) + r;
-                        for dx in -r..=r {
-                            let dy = r - dx.abs();
-                            for y in [mid - dy, mid + dy] {
-                                points.insert((center + dx * HALF / r, y));
-                            }
-                        }
-                    }
-                    top += 2 * r + t.bridge + i32::from(t.bridge > 0);
-                }
-            }
+            Self::Tiers(..) => self.mesh_edges(|a, b| {
+                points.insert(a);
+                points.insert(b);
+            }),
             Self::Loom(w, h) | Self::Free(w, h)
                 if (1..=300).contains(w) && (1..=300).contains(h) =>
             {
@@ -256,6 +302,41 @@ impl Grid {
 mod tests {
     use super::*;
 
+    #[test]
+    fn centered_tiers_share_only_matching_vertices_and_neck_stays_fixed() {
+        let top = Tier::new(5, 0);
+        let mut bottom = Tier::new(5, 0);
+        bottom.pairs = 1;
+        let grid = Grid::Tiers(3, vec![top, bottom]);
+        let points = grid.points();
+        assert_eq!(grid.bounds(), (10 * HALF, 8));
+        assert_eq!(points.len(), 22 + 36 - 3);
+        assert_eq!(grid.dimensions(120, 90, 200), (560, 180));
+        for &(x, y) in &points {
+            assert!(points.contains(&(10 * HALF - x, y)));
+        }
+        assert_eq!(points.iter().filter(|p| p.1 == 0).count(), 3);
+        assert_eq!(points.iter().filter(|p| p.1 == 4).count(), 5);
+        bottom.bridge = 2;
+        let points = Grid::Tiers(3, vec![top, bottom]).points();
+        assert_eq!(points.len(), 22 + 36 + 6);
+        for y in [5, 6] {
+            let columns: Vec<_> = points.iter().filter(|p| p.1 == y).map(|p| p.0).collect();
+            assert_eq!(columns, [3 * HALF, 5 * HALF, 7 * HALF]);
+        }
+        bottom.pairs = -1;
+        assert_eq!(Grid::Tiers(3, vec![top, bottom]).points().len(), 22 + 8 + 2);
+        for pairs in [-128, -2, 29, 127] {
+            bottom.pairs = pairs;
+            assert!(Grid::Tiers(3, vec![top, bottom]).points().is_empty());
+        }
+        bottom.pairs = 1;
+        assert!(
+            Grid::Tiers(3, vec![Tier { pairs: 1, ..top }, bottom])
+                .points()
+                .is_empty()
+        );
+    }
     #[test]
     fn turns_bridge_only_the_top_row() {
         let mut first = Tier::new(5, 0);

@@ -34,7 +34,10 @@ impl Studio {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let rect = response.rect;
         let reading = self.guide.active;
-        let moving = reading || self.tool == Tool::Pan || ui.input(|i| i.key_down(Key::Space));
+        let inspecting =
+            self.tab == super::inspect::Tab::Links && !reading && !self.editor.previewing();
+        let moving =
+            inspecting || reading || self.tool == Tool::Pan || ui.input(|i| i.key_down(Key::Space));
         if response.hovered() {
             ui.ctx().set_cursor_icon(if moving {
                 CursorIcon::Grab
@@ -107,7 +110,8 @@ impl Studio {
                 && !moving
                 && (response.is_pointer_button_down_on() || response.clicked())
         });
-        let mirrored = self.editor.mirror
+        let mirrored = !inspecting
+            && self.editor.mirror
             && !reading
             && !preview
             && matches!(self.tool, Tool::Draw | Tool::Erase);
@@ -120,6 +124,7 @@ impl Studio {
             );
         }
         let mut strand = None;
+        let mut fill = None;
         let mut hits = Vec::new();
         let mut nearest_point = None;
         let mut picked = None;
@@ -169,6 +174,48 @@ impl Studio {
                     );
                 }
                 continue;
+            }
+            if inspecting && let Some(report) = &mut self.report {
+                if let Some(color) = colors.get(&point).and_then(|&i| palette.get(i)) {
+                    let focused = report.contains(&point);
+                    painter.circle(
+                        pos,
+                        radius,
+                        if focused {
+                            *color
+                        } else {
+                            color.gamma_multiply(0.24)
+                        },
+                        Stroke::new(
+                            if focused { 1.5 } else { 0.5 },
+                            if focused { WINE } else { super::theme::MUTED },
+                        ),
+                    );
+                    if response.clicked()
+                        && response
+                            .hover_pos()
+                            .is_some_and(|p| p.distance(pos) <= radius)
+                    {
+                        report.click(&self.editor, point);
+                        ui.ctx().request_repaint();
+                    }
+                } else if !matches!(grid, Grid::Free(..)) {
+                    painter.circle_stroke(pos, radius, Stroke::new(0.6, super::theme::LINE));
+                }
+                continue;
+            }
+            if self.tool == Tool::Fill
+                && matches!(grid, Grid::Tiers(..))
+                && !moving
+                && !preview
+                && response.clicked()
+                && let Some(p) = response.hover_pos()
+            {
+                let distance = p.distance_sq(pos);
+                if distance < nearest && distance <= radius * radius {
+                    nearest = distance;
+                    fill = Some(point);
+                }
             }
             if self.tool == Tool::Strand
                 && !preview
@@ -256,11 +303,24 @@ impl Studio {
                 );
             }
         }
+        if inspecting {
+            if let Some(report) = &self.report {
+                report.overlay(&painter, radius, |p| {
+                    let (x, y) = layout.place(p);
+                    origin + vec2(x, y) * step
+                });
+            }
+            return;
+        }
         if reading {
             return;
         }
+        if let Some(p) = fill {
+            hits = crate::brush::region(&self.editor, p);
+        }
         if !preview
             && !moving
+            && !matches!(grid, Grid::Tiers(..))
             && matches!(self.tool, Tool::Line | Tool::Fill)
             && let Some(pos) = response.hover_pos()
             && step > 0.

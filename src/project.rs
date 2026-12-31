@@ -141,6 +141,37 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn different_tier_widths_keep_their_origin_after_saving() -> io::Result<()> {
+        use crate::pattern::{HALF, Tier};
+        let mut e = Editor::demo();
+        e.draft = Grid::Tiers(
+            3,
+            vec![
+                Tier::new(7, 0),
+                Tier {
+                    pairs: 1,
+                    ..Tier::new(9, 2)
+                },
+                Tier {
+                    pairs: -1,
+                    ..Tier::new(5, 1)
+                },
+            ],
+        );
+        e.create();
+        assert!(e.add_strand((5 * HALF, 23), 2, 9));
+        e.mirror = true;
+        e.stroke([(HALF, 9)], Some(8), None);
+        assert_eq!(e.colors().get(&(9 * HALF, 9)), Some(&8));
+        let data = Project::capture(&e, &Sizing::default(), true).encode()?;
+        let (loaded, _, arc) = serde_json::from_slice::<Project>(&data)?.open()?;
+        assert!(arc && loaded.grid() == e.grid());
+        assert_eq!(loaded.points(), e.points());
+        assert_eq!(loaded.colors(), e.colors());
+        assert_eq!(loaded.strands(), e.strands());
+        Ok(())
+    }
+    #[test]
     fn custom_palette_round_trips_and_undo_restores_defaults() -> io::Result<()> {
         let mut e = Editor::demo();
         let custom = crate::palette::Swatch {

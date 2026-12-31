@@ -1,0 +1,133 @@
+//! Local adjacency in the drawing. Thread technique can join separate regions.
+use crate::{
+    editor::Editor,
+    pattern::{Grid, Point, bottom},
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub struct Connections(Option<BTreeMap<Point, Vec<Point>>>);
+impl Connections {
+    pub fn new(editor: &Editor) -> Self {
+        if !matches!(editor.grid(), Grid::Tiers(..)) {
+            return Self(None);
+        }
+        let mut edges = BTreeMap::<Point, Vec<Point>>::new();
+        let mut link = |a, b| {
+            edges.entry(a).or_default().push(b);
+            edges.entry(b).or_default().push(a);
+        };
+        editor.grid().mesh_edges(&mut link);
+        for (&x, &n) in editor.strands() {
+            if let Some(end) = bottom(editor.points(), x) {
+                for y in end - i32::from(n)..end {
+                    link((x, y), (x, y + 1));
+                }
+            }
+        }
+        Self(Some(edges))
+    }
+    fn neighbors(&self, p @ (x, y): Point, mut visit: impl FnMut(Point)) {
+        if let Some(edges) = &self.0 {
+            if let Some(points) = edges.get(&p) {
+                for &q in points {
+                    visit(q);
+                }
+            }
+        } else {
+            for q in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                visit(q);
+            }
+        }
+    }
+    pub fn visit(&self, start: Point, mut take: impl FnMut(Point) -> bool) {
+        let mut pending = vec![start];
+        while let Some(p) = pending.pop() {
+            if take(p) {
+                self.neighbors(p, |q| pending.push(q));
+            }
+        }
+    }
+    pub fn path(&self, e: &Editor, start: Point, end: Point) -> Option<Vec<Point>> {
+        use std::collections::{VecDeque, btree_map::Entry};
+        e.colors().get(&start)?;
+        e.colors().get(&end)?;
+        let mut pending = VecDeque::from([start]);
+        let mut previous = BTreeMap::from([(start, start)]);
+        while let Some(p) = pending.pop_front() {
+            if p == end {
+                let mut cursor = end;
+                let mut result = vec![end];
+                while cursor != start {
+                    cursor = *previous.get(&cursor)?;
+                    result.push(cursor);
+                }
+                result.reverse();
+                return Some(result);
+            }
+            self.neighbors(p, |q| {
+                if e.colors().contains_key(&q)
+                    && let Entry::Vacant(entry) = previous.entry(q)
+                {
+                    entry.insert(p);
+                    pending.push_back(q);
+                }
+            });
+        }
+        None
+    }
+}
+pub fn groups(editor: &Editor) -> Vec<BTreeSet<Point>> {
+    let graph = Connections::new(editor);
+    let mut remaining: BTreeSet<_> = editor.colors().keys().copied().collect();
+    let mut result = Vec::new();
+    while let Some(&start) = remaining.first() {
+        let mut group = BTreeSet::new();
+        graph.visit(start, |p| remaining.remove(&p) && group.insert(p));
+        result.push(group);
+    }
+    result.sort_by_key(BTreeSet::len);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pattern::HALF;
+    #[test]
+    fn shortest_route_never_crosses_an_unpainted_gap() {
+        let mut e = Editor::demo();
+        e.draft = Grid::Free(4, 3);
+        e.create();
+        let graph = Connections::new(&e);
+        e.stroke(
+            [(0, 0), (2, 0), (0, 1), (1, 1), (2, 1), (3, 2)],
+            Some(1),
+            None,
+        );
+        assert_eq!(
+            graph.path(&e, (0, 0), (2, 0)),
+            Some(vec![(0, 0), (0, 1), (1, 1), (2, 1), (2, 0)])
+        );
+        assert_eq!(graph.path(&e, (0, 0), (3, 2)), None);
+        assert_eq!(graph.path(&e, (1, 0), (1, 0)), None);
+        assert_eq!(graph.path(&e, (0, 0), (0, 0)), Some(vec![(0, 0)]));
+        e.stroke([(1, 0)], Some(5), None);
+        assert_eq!(
+            graph.path(&e, (0, 0), (2, 0)),
+            Some(vec![(0, 0), (1, 0), (2, 0)])
+        );
+    }
+    #[test]
+    fn shared_tips_join_different_colors_but_empty_beads_separate_them() {
+        let mut e = Editor::demo();
+        e.draft = Grid::uniform(2, 1, 3);
+        e.create();
+        e.stroke([(3 * HALF / 2, 1)], Some(2), None);
+        e.stroke([(5 * HALF / 2, 1)], Some(7), None);
+        assert_eq!(groups(&e).len(), 2);
+        e.stroke([(2 * HALF, 2)], Some(1), None);
+        assert_eq!(groups(&e).len(), 1);
+        e.clear_colors();
+        assert!(groups(&e).is_empty());
+    }
+}

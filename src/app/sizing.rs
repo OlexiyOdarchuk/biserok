@@ -49,9 +49,14 @@ impl Sizing {
             field("Застібка, см", &mut self.clasp, 0, 100.);
             field("Уся довжина, см", &mut self.target, 1, 100.);
         });
-        let (count, pitch, limit, unit) = match grid {
-            Grid::Tiers(w, _) => (w, sample.x, 60, "ромбів"),
-            Grid::Loom(_, h) | Grid::Free(_, h) => (h, sample.y, 300, "рядів"),
+        let (count, pitch, (min, limit), unit) = match grid {
+            Grid::Tiers(w, tiers) => (
+                w,
+                sample.x,
+                crate::pattern::Tier::neck_range(tiers),
+                "ромбів",
+            ),
+            Grid::Loom(_, h) | Grid::Free(_, h) => (h, sample.y, (1, 300), "рядів"),
         };
         let Some((a, b)) = pattern::fit(self.target, self.clasp, pitch) else {
             ui.colored_label(WINE, "Застібка має бути коротшою за виріб.");
@@ -61,7 +66,7 @@ impl Sizing {
             let length = f64::from(n * pitch + self.clasp) / 100.;
             if ui
                 .add_enabled(
-                    n <= limit,
+                    (min..=limit).contains(&n),
                     Button::new(format!("{n} {unit} · {length:.2} см").replace('.', ","))
                         .selected(n == *count),
                 )
@@ -70,8 +75,8 @@ impl Sizing {
                 *count = n;
             }
         }
-        if b > limit {
-            ui.small(format!("Межа прототипу — {limit} {unit}."));
+        if a < min || b > limit {
+            ui.small(format!("Доступно {min}–{limit} {unit}."));
         }
         let (x, y) = grid.dimensions(sample.x, sample.y, self.clasp);
         let (length, width) = if mesh { (x, y) } else { (y, x) };

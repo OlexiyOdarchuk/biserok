@@ -3,6 +3,7 @@
 mod app;
 mod brush;
 mod completion;
+mod connections;
 mod diagnostics;
 mod editor;
 mod layout;

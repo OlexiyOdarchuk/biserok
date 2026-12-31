@@ -1,5 +1,5 @@
-use super::Studio;
 use super::theme::{MUTED, WINE, bold};
+use super::{Studio, inspect::Tab};
 use crate::editor::resize::Action;
 use crate::pattern::{Grid, Tier};
 use eframe::egui::{self, *};
@@ -65,11 +65,24 @@ impl Studio {
 
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.materials, false, "Схема");
-            ui.selectable_value(&mut self.materials, true, "Матеріали");
+            ui.spacing_mut().item_spacing.x = 3.;
+            ui.selectable_value(&mut self.tab, Tab::Scheme, "Схема");
+            ui.selectable_value(&mut self.tab, Tab::Materials, "Матеріали");
+            if ui
+                .selectable_value(&mut self.tab, Tab::Links, "Зв’язки")
+                .clicked()
+            {
+                self.selection.cancel();
+                self.line_start = None;
+                self.fit();
+            }
         });
         ui.separator();
-        if self.materials {
+        if self.tab == Tab::Links {
+            self.inspect_links(ui);
+            return;
+        }
+        if self.tab == Tab::Materials {
             self.material_panel(ui);
             return;
         }
@@ -125,8 +138,9 @@ impl Studio {
                 ui.end_row();
             };
             match &mut draft {
-                Grid::Tiers(w, _) => {
-                    field("Ромбів у ряду", w, 60, 1);
+                Grid::Tiers(w, tiers) => {
+                    let (min, max) = Tier::neck_range(tiers);
+                    field("Ромбів угорі", w, max, min);
                 }
                 Grid::Loom(w, h) | Grid::Free(w, h) => {
                     field("Стовпців", w, 300, 1);
@@ -150,7 +164,7 @@ impl Studio {
         if matches!(draft, Grid::Free(..)) {
             ui.small("Наносьте бісерини довільно. Порожні місця видно лише під курсором.");
         }
-        if let Grid::Tiers(_, rows) = &mut draft {
+        if let Grid::Tiers(neck, rows) = &mut draft {
             if let Some(top) = rows.first_mut() {
                 ui.horizontal(|ui| {
                     ui.label("Розворот угорі");
@@ -216,25 +230,55 @@ impl Studio {
                     }
                 });
             if let Some(i) = remove {
-                remove_tier(rows, i);
+                remove_tier(rows, i, neck);
             }
             ui.horizontal(|ui| {
+                let pairs = rows.last().map_or(0, |t| t.pairs);
                 let size = rows.last().map_or(5, |t| t.size);
                 if ui
                     .add_enabled(rows.len() < 12, Button::new("+ Ярус"))
                     .on_hover_text("Повторити розмір останнього ярусу")
                     .clicked()
                 {
-                    rows.push(Tier::new(size, 0));
+                    rows.push(Tier {
+                        pairs,
+                        ..Tier::new(size, 0)
+                    });
                 }
                 if ui
                     .add_enabled(rows.len() < 12 && size < 19, Button::new("+ Ширший ярус"))
                     .on_hover_text("Додати більші ромби знизу без зміни вигляду")
                     .clicked()
                 {
-                    rows.push(Tier::new(size + 2, 0));
+                    rows.push(Tier {
+                        pairs,
+                        ..Tier::new(size + 2, 0)
+                    });
                 }
             });
+            if rows.len() > 1 {
+                ui.collapsing("Ширина ярусів", |ui| {
+                    ui.small(
+                        "Додавайте й прибирайте ромби попарно. Центр силянки залишається на місці.",
+                    );
+                    for (i, tier) in rows.iter_mut().enumerate().skip(1) {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("Ярус {}", i + 1));
+                            let width = tier.width(*neck);
+                            if ui.add_enabled(width > 2, Button::new("−2")).clicked() {
+                                tier.pairs -= 1;
+                            }
+                            ui.strong(tier.width(*neck).to_string());
+                            if ui.add_enabled(width <= 58, Button::new("+2")).clicked() {
+                                tier.pairs += 1;
+                            }
+                            if ui.small_button("Як угорі").clicked() {
+                                tier.pairs = 0;
+                            }
+                        });
+                    }
+                });
+            }
         }
         ui.collapsing("Розмір за зразком", |ui| {
             self.sizing.show(ui, &mut draft)
@@ -335,12 +379,19 @@ impl Studio {
     }
 }
 
-fn remove_tier(rows: &mut Vec<Tier>, i: usize) {
+fn remove_tier(rows: &mut Vec<Tier>, i: usize, neck: &mut i32) {
     if rows.len() <= 1 || i >= rows.len() {
         return;
     }
     let turn = rows.first().map_or(0, |t| t.turn);
     rows.remove(i);
+    if let Some(t) = rows.first() {
+        let offset = t.pairs;
+        *neck = t.width(*neck);
+        for tier in rows.iter_mut() {
+            tier.pairs -= offset;
+        }
+    }
     if let Some(t) = rows.first_mut() {
         t.bridge = 0;
         t.turn = turn;
@@ -354,17 +405,19 @@ mod tests {
         let mut rows = vec![
             Tier {
                 size: 5,
+                pairs: 0,
                 turn: 2,
                 bridge: 0,
             },
             Tier::new(7, 3),
             Tier::new(9, 1),
         ];
-        remove_tier(&mut rows, 2);
+        let mut neck = 3;
+        remove_tier(&mut rows, 2, &mut neck);
         assert_eq!(rows.first().map(|r| r.turn), Some(2));
-        remove_tier(&mut rows, 0);
+        remove_tier(&mut rows, 0, &mut neck);
         assert_eq!(rows.first().map(|r| (r.turn, r.bridge)), Some((2, 0)));
-        remove_tier(&mut rows, 0);
+        remove_tier(&mut rows, 0, &mut neck);
         assert_eq!(rows.len(), 1);
     }
 }

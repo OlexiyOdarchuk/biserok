@@ -81,6 +81,8 @@ impl Studio {
         self.construction = Default::default();
         self.tool = super::Tool::Draw;
         self.guide = Default::default();
+        self.tab = Default::default();
+        self.report = None;
         self.editor = editor;
         self.line_start = None;
         crate::diagnostics::record(if path.is_some() {
@@ -224,7 +226,8 @@ impl Studio {
             self.guide = Default::default();
             self.editor.create();
             self.fit();
-            self.materials = false;
+            self.tab = Default::default();
+            self.report = None;
             self.color = 0;
             self.line_start = None;
             self.last = None;

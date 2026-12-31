@@ -1,4 +1,4 @@
-//! Rectangular grids have a four-connected fill and integer line endpoints.
+//! Integer lines on rectangular grids and fills along actual grid edges.
 use crate::{editor::Editor, pattern::Point};
 use std::collections::BTreeSet;
 
@@ -25,18 +25,37 @@ pub fn line(a: Point, b: Point) -> Vec<Point> {
 pub fn region(editor: &Editor, start: Point) -> Vec<Point> {
     let source = editor.colors().get(&start);
     let mut seen = BTreeSet::new();
-    let mut pending = vec![start];
-    while let Some(p @ (x, y)) = pending.pop() {
-        if editor.points().contains(&p) && editor.colors().get(&p) == source && seen.insert(p) {
-            pending.extend([(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]);
-        }
-    }
+    crate::connections::Connections::new(editor).visit(start, |p| {
+        editor.points().contains(&p) && editor.colors().get(&p) == source && seen.insert(p)
+    });
     seen.into_iter().collect()
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pattern::Grid;
+    #[test]
+    fn mesh_fill_follows_diamond_edges_turns_and_manual_strands() {
+        use crate::pattern::{HALF, Tier};
+        let mut e = Editor::demo();
+        e.draft = Grid::Tiers(
+            2,
+            vec![
+                Tier {
+                    turn: 2,
+                    ..Tier::new(5, 0)
+                },
+                Tier::new(7, 2),
+            ],
+        );
+        e.create();
+        assert_eq!(region(&e, (HALF, 0)).len(), 15 + 2 + 4 + 23);
+        assert!(e.add_strand((HALF, 13), 2, 1));
+        e.stroke([(HALF, 13), (HALF + HALF / 3, 12)], Some(1), None);
+        assert_eq!(region(&e, (HALF, 15)).len(), 4);
+        e.stroke([(HALF, 14)], None, None);
+        assert_eq!(region(&e, (HALF, 15)), [(HALF, 15)]);
+    }
     #[test]
     fn inclusive_line_is_reversible() {
         let points = vec![(0, 0), (1, 1), (2, 1), (3, 2), (4, 2)];

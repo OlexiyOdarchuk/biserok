@@ -156,3 +156,15 @@ rows.rs compresses positions into runs by row and preserves empty slots.
 The PDF loom instructions and the read-only guide use the same run labels.
 The guide remembers its row in the current session and restores the editor
 view when closed. This horizontal ordering does not model a thread route.
+
+A tier's signed pairs field in v3 is the difference from neckline width
+in units of two diamonds. Tier zero always has zero pairs. The largest
+positive value sets a shared horizontal offset. Resizing translates existing
+beads and strand anchors by the change in that offset. Bridge edges exist
+only in the intersection of the upper and lower diamond spans.
+
+Grid::mesh_edges emits the same links for point generation, fills and
+inspection. connections.rs adds manual strands and uses four neighbors for
+rectangular grids. Connected components ignore empty positions and use all
+paint colors. A shortest path uses breadth-first search. Neither test
+determines the physical feasibility of a stitch.
