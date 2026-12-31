@@ -106,6 +106,16 @@ impl Editor {
         }
     }
 
+    pub fn counterpart(&self, p: Point) -> Option<Point> {
+        if !self.mirror || !self.points.contains(&p) {
+            return None;
+        }
+        let reflected = (self.grid.bounds().0 - p.0, p.1);
+        (reflected != p && self.points.contains(&reflected)).then_some(reflected)
+    }
+    pub fn history_buttons(&self) -> (bool, bool) {
+        self.ink.history_buttons()
+    }
     pub fn stroke(
         &mut self,
         hits: impl IntoIterator<Item = Point>,
@@ -119,7 +129,7 @@ impl Editor {
         let width = self.grid.bounds().0;
         for p in hits {
             if self.points.contains(&p) {
-                let paired = self.mirror && self.points.contains(&(width - p.0, p.1));
+                let paired = self.counterpart(p).is_some();
                 if self.ink.stroke(p, color, width, paired) {
                     self.revision += 1;
                 }
@@ -319,6 +329,23 @@ impl Editor {
 mod tests {
     use super::*;
 
+    #[test]
+    fn mirror_preview_and_drawing_skip_missing_strands_and_axis() {
+        let mut e = Editor::demo();
+        e.draft = Grid::uniform(3, 1, 3);
+        e.create();
+        e.mirror = true;
+        assert_eq!(e.counterpart((HALF, 4)), Some((5 * HALF, 4)));
+        assert!(e.counterpart((3 * HALF, 4)).is_none());
+        e.add_strand((HALF, 4), 1, 1);
+        assert!(e.counterpart((HALF, 5)).is_none());
+        e.stroke([(HALF, 5)], Some(3), None);
+        assert_eq!(e.colors().len(), 1);
+        e.add_strand((5 * HALF, 4), 1, 7);
+        assert_eq!(e.counterpart((HALF, 5)), Some((5 * HALF, 5)));
+        e.stroke([(HALF, 5)], Some(4), None);
+        assert_eq!(e.colors().get(&(5 * HALF, 5)), Some(&4));
+    }
     #[test]
     fn manual_strands_follow_the_bottom_edge_and_undo() {
         let mut e = Editor::demo();

@@ -240,6 +240,12 @@ impl Ink {
             });
         }
     }
+    pub fn history_buttons(&self) -> (bool, bool) {
+        (
+            !self.history.is_empty() || !self.current.is_empty(),
+            self.current.is_empty() && !self.future.is_empty(),
+        )
+    }
     pub fn undo(&mut self, grid: &mut Grid) -> bool {
         self.finish();
         let Some(mut change) = self.history.pop() else {

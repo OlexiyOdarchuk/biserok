@@ -351,6 +351,10 @@ impl Studio {
                 ui.close();
                 self.photo.open = true;
             }
+            if ui.button("Довідка та клавіші    F1").clicked() {
+                ui.close();
+                self.help_open = true;
+            }
             if ui.button("Журнал подій…").clicked() {
                 ui.close();
                 self.log_open = true;
@@ -415,7 +419,9 @@ impl Studio {
         if self.files.print_open {
             self.print_dialog(ui);
         }
-        let key = |m, k| self.palette_edit.is_none() && ui.input_mut(|i| i.consume_key(m, k));
+        let key = |m, k| {
+            !self.help_open && self.palette_edit.is_none() && ui.input_mut(|i| i.consume_key(m, k))
+        };
         if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
             self.save(true);
         } else if key(Modifiers::COMMAND, Key::S) {

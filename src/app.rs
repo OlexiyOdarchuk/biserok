@@ -10,6 +10,7 @@ mod photo;
 mod recent;
 mod release;
 mod selection;
+mod shortcuts;
 mod sizing;
 mod theme;
 mod toolbar;
@@ -42,6 +43,7 @@ pub(crate) struct Studio {
     photo: photo::Photo,
     palette_edit: Option<palette::Draft>,
     log_open: bool,
+    help_open: bool,
     status: ReleaseState,
     sizing: Sizing,
     preview: Option<crate::editor::resize::Preview>,
@@ -55,6 +57,7 @@ pub(crate) struct Studio {
     zoom: f32,
     pan: Vec2,
     panels: bool,
+    symbols: bool,
     tab: inspect::Tab,
     report: Option<inspect::Report>,
     reserve: u8,
@@ -76,6 +79,7 @@ impl Studio {
             palette_edit: None,
             photo: Default::default(),
             log_open: false,
+            help_open: false,
             status: ReleaseState::Manual,
             sizing: Sizing::default(),
             preview: None,
@@ -89,6 +93,7 @@ impl Studio {
             curved: false,
             pan: Vec2::ZERO,
             panels: true,
+            symbols: false,
             tab: Default::default(),
             report: None,
             reserve: 0,
@@ -111,6 +116,9 @@ impl Studio {
         studio
     }
     fn show(&mut self, ui: &mut Ui) {
+        let help_was_open = self.help_open;
+        self.help(ui.ctx());
+        let blocked = help_was_open || self.help_open;
         self.color_dialog(ui.ctx());
         self.status.poll();
         self.photo.show(ui.ctx());
@@ -145,7 +153,8 @@ impl Studio {
                         });
                 });
         }
-        if !self.guide.active
+        if !blocked
+            && !self.guide.active
             && !self.files.print_open
             && self.palette_edit.is_none()
             && !ui.ctx().egui_wants_keyboard_input()
@@ -165,10 +174,12 @@ impl Studio {
             self.selection.cancel();
             self.selection.revision = self.editor.revision;
         }
-        if !ui.ctx().egui_wants_keyboard_input()
+        if !blocked
+            && !ui.ctx().egui_wants_keyboard_input()
             && !self.files.print_open
             && self.palette_edit.is_none()
         {
+            self.shortcuts(ui);
             if self.tab != inspect::Tab::Links {
                 self.selection_keys(ui);
             }

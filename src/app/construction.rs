@@ -33,6 +33,14 @@ impl Studio {
         }
         self.curved = curved;
     }
+    pub(super) fn history_buttons(&mut self) -> (bool, bool) {
+        self.sync_construction_history();
+        let (undo, redo) = self.editor.history_buttons();
+        (
+            undo || self.editor.previewing() || !self.construction.past.is_empty(),
+            (!self.editor.previewing() && redo) || !self.construction.future.is_empty(),
+        )
+    }
     pub(super) fn undo(&mut self) {
         self.sync_construction_history();
         if let Some((grid, curve)) = self.construction.past.pop() {
@@ -400,6 +408,19 @@ fn remove_tier(rows: &mut Vec<Tier>, i: usize, neck: &mut i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn undo_buttons_follow_the_active_history() {
+        let mut s = Studio::new();
+        assert_eq!(s.history_buttons(), (false, false));
+        s.change_construction(Grid::Loom(2, 2), false);
+        assert_eq!(s.history_buttons(), (true, false));
+        s.undo();
+        assert_eq!(s.history_buttons(), (false, true));
+        s.editor.accept();
+        assert_eq!(s.history_buttons(), (true, false));
+        s.undo();
+        assert_eq!(s.history_buttons(), (false, true));
+    }
     #[test]
     fn deleting_lower_tiers_keeps_the_top_turn() {
         let mut rows = vec![
