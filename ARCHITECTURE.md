@@ -146,3 +146,13 @@ Diagnostics keep up to 200 recent events in memory and periodically compact
 the local log. Record static event labels, error categories and panic source
 locations only. Clipboard export is explicit. The updater uses the existing
 release verification path independently of these UI features.
+
+The resize preview in editor/resize.rs is keyed by draft grid and revision.
+Only compatible shared tier prefixes can retain drawing coordinates. Strand
+paint is copied by offset into a fresh map to avoid overwriting old colors
+during a move. Deleting the right or bottom edge is a separate command.
+
+rows.rs compresses positions into runs by row and preserves empty slots.
+The PDF loom instructions and the read-only guide use the same run labels.
+The guide remembers its row in the current session and restores the editor
+view when closed. This horizontal ordering does not model a thread route.

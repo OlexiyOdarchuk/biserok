@@ -125,22 +125,16 @@ pub struct Options {
 
 fn row_lines(e: &Editor) -> Vec<String> {
     let mut lines = Vec::new();
-    let Grid::Loom(w, h) = *e.grid() else {
+    if !matches!(e.grid(), Grid::Loom(..)) {
         return lines;
-    };
-    for y in 0..h {
-        let mut runs = Vec::new();
-        let mut start = 0;
-        while start < w {
-            let color = e.colors().get(&(start, y));
-            let mut end = start + 1;
-            while end < w && e.colors().get(&(end, y)) == color {
-                end += 1;
-            }
-            let letter = color.map_or('-', |i| char::from(b'A' + *i as u8));
-            runs.push(format!("{letter}{}", end - start));
-            start = end;
-        }
+    }
+    let rows = crate::rows::Rows::new(e);
+    for y in 0..rows.len() {
+        let runs: Vec<_> = rows
+            .at(y, false)
+            .iter()
+            .map(crate::rows::Run::label)
+            .collect();
         for (i, chunk) in runs.chunks(20).enumerate() {
             let prefix = if i == 0 {
                 (y + 1).to_string()

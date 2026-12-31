@@ -1,17 +1,25 @@
 use super::Studio;
 use super::{Tool, theme::WINE};
+use crate::editor::resize::Action;
 use crate::layout::Layout;
 use crate::pattern::Grid;
-use crate::pattern::Point;
 use eframe::egui::*;
-use std::collections::{BTreeMap, BTreeSet};
-pub(super) struct Preview {
-    grid: Grid,
-    points: BTreeSet<Point>,
-    colors: BTreeMap<Point, usize>,
-    revision: u64,
-}
 impl Studio {
+    pub(super) fn preview_action(&mut self) -> Action {
+        if !self.editor.previewing() {
+            self.preview = None;
+            return Action::Replace;
+        }
+        if self
+            .preview
+            .as_ref()
+            .is_none_or(|p| !p.current(&self.editor))
+        {
+            self.preview = Some(self.editor.resize_preview());
+            self.fit();
+        }
+        self.preview.as_ref().map_or(Action::Replace, |p| p.action)
+    }
     pub(super) fn fit(&mut self) {
         self.zoom = 1.;
         self.pan = Vec2::ZERO;
@@ -25,7 +33,8 @@ impl Studio {
         let palette = super::theme::swatches(&self.editor);
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let rect = response.rect;
-        let moving = self.tool == Tool::Pan || ui.input(|i| i.key_down(Key::Space));
+        let reading = self.guide.active;
+        let moving = reading || self.tool == Tool::Pan || ui.input(|i| i.key_down(Key::Space));
         if response.hovered() {
             ui.ctx().set_cursor_icon(if moving {
                 CursorIcon::Grab
@@ -41,26 +50,8 @@ impl Studio {
             self.pan += response.drag_delta();
         }
         let preview = self.editor.previewing();
+        let action = self.preview_action();
         let grid = &self.editor.draft;
-        if preview
-            && self
-                .preview
-                .as_ref()
-                .is_none_or(|p| &p.grid != grid || p.revision != self.editor.revision)
-        {
-            let (points, colors) = self
-                .editor
-                .extension_preview()
-                .unwrap_or_else(|| (grid.points(), BTreeMap::new()));
-            self.preview = Some(Preview {
-                grid: grid.clone(),
-                points,
-                colors,
-                revision: self.editor.revision,
-            });
-            self.zoom = 1.;
-            self.pan = Vec2::ZERO;
-        }
         let (points, colors) = match &self.preview {
             Some(p) if preview => (&p.points, &p.colors),
             _ => (self.editor.points(), self.editor.colors()),
@@ -68,8 +59,8 @@ impl Studio {
         let layout = Layout::drawing(grid, self.curved, points);
         let (w, h) = layout.size();
         let size = vec2(w, h);
-        let crop = self.editor.crop_loss().is_some();
-        let extension = self.editor.can_extend() || crop;
+        let crop = matches!(action, Action::Crop { .. });
+        let extension = action != Action::Replace;
         if preview {
             painter.text(
                 rect.left_top() + vec2(10., 6.),
@@ -89,11 +80,21 @@ impl Studio {
             .min((rect.height() - 32.) / (size.y + 1.5))
             .min(40.)
             * self.zoom;
+        if reading && self.guide.follow {
+            let (_, y) = layout.place((grid.bounds().0 / 2, self.guide.index as i32));
+            let offset = (y - size.y / 2.) * step;
+            if (offset + self.pan.y).abs() > rect.height() * 0.4 {
+                self.pan.y = -offset;
+            }
+            self.guide.follow = false;
+        }
         let origin = rect.center() + self.pan - size * step / 2.;
-        self.photo.underlay(
-            &painter,
-            Rect::from_center_size(rect.center() + self.pan, (size + Vec2::splat(1.)) * step),
-        );
+        if !reading {
+            self.photo.underlay(
+                &painter,
+                Rect::from_center_size(rect.center() + self.pan, (size + Vec2::splat(1.)) * step),
+            );
+        }
         let radius = step
             * if matches!(grid, Grid::Tiers(..)) {
                 0.48
@@ -106,8 +107,10 @@ impl Studio {
                 && !moving
                 && (response.is_pointer_button_down_on() || response.clicked())
         });
-        let mirrored =
-            self.editor.mirror && !preview && matches!(self.tool, Tool::Draw | Tool::Erase);
+        let mirrored = self.editor.mirror
+            && !reading
+            && !preview
+            && matches!(self.tool, Tool::Draw | Tool::Erase);
         let axis = rect.center().x + self.pan.x;
         if mirrored {
             painter.vline(
@@ -125,6 +128,46 @@ impl Studio {
             let (x, y) = layout.place(point);
             let pos = origin + vec2(x, y) * step;
             if !rect.expand(radius).contains(pos) {
+                continue;
+            }
+            if reading {
+                let focused = point.1 == self.guide.index as i32;
+                let color = colors.get(&point).and_then(|&i| palette.get(i)).copied();
+                if response.clicked()
+                    && response
+                        .hover_pos()
+                        .is_some_and(|p| p.distance(pos) <= radius)
+                {
+                    self.guide.index = point.1 as usize;
+                    ui.ctx().request_repaint();
+                }
+                if color.is_none() && matches!(grid, Grid::Free(..)) && !focused {
+                    continue;
+                }
+                let alpha = if focused { 1. } else { 0.25 };
+                painter.circle(
+                    pos,
+                    radius,
+                    color.unwrap_or(Color32::TRANSPARENT).gamma_multiply(alpha),
+                    Stroke::new(if focused { 1.6 } else { 0.7 }, WINE.gamma_multiply(alpha)),
+                );
+                if focused
+                    && radius > 7.
+                    && let Some(&i) = colors.get(&point)
+                {
+                    let ink = if color.is_some_and(|c| c.intensity() > 0.55) {
+                        Color32::BLACK
+                    } else {
+                        Color32::WHITE
+                    };
+                    painter.text(
+                        pos,
+                        Align2::CENTER_CENTER,
+                        char::from(b'A' + i as u8),
+                        FontId::proportional(radius.min(16.)),
+                        ink,
+                    );
+                }
                 continue;
             }
             if self.tool == Tool::Strand
@@ -212,6 +255,9 @@ impl Studio {
                     Color32::from_white_alpha(94),
                 );
             }
+        }
+        if reading {
+            return;
         }
         if !preview
             && !moving

@@ -4,7 +4,7 @@ use crate::completion;
 use crate::pattern::{Grid, HALF, Ink, Point, Strands, attach, bottom};
 use std::collections::{BTreeMap, BTreeSet};
 
-type Drawing = (BTreeSet<Point>, BTreeMap<Point, usize>);
+pub mod resize;
 pub struct Editor {
     pub revision: u64,
     grid: Grid,
@@ -253,93 +253,6 @@ impl Editor {
         self.revision += 1;
         self.clear_suggestions();
     }
-    pub fn crop_loss(&self) -> Option<usize> {
-        let ((w, h), (x, y)) = match (&self.grid, &self.draft) {
-            (Grid::Loom(w, h), Grid::Loom(x, y)) | (Grid::Free(w, h), Grid::Free(x, y)) => {
-                ((*w, *h), (*x, *y))
-            }
-            _ => return None,
-        };
-        if !(1..=300).contains(&x) || !(1..=300).contains(&y) || (x >= w && y >= h) {
-            return None;
-        }
-        Some(
-            self.colors()
-                .keys()
-                .filter(|&&(i, j)| i >= x || j >= y)
-                .count(),
-        )
-    }
-    pub fn extension_preview(&self) -> Option<Drawing> {
-        if !self.can_extend() && self.crop_loss().is_none() {
-            return None;
-        }
-        let mut points = self.draft.points();
-        if points.is_empty() || !attach(&mut points, self.strands()) {
-            return None;
-        }
-        let mut colors = self.colors().clone();
-        for (&x, &n) in self.strands() {
-            let old = bottom(&self.points, x)?;
-            let new = bottom(&points, x)?;
-            for i in 0..i32::from(n) {
-                if let Some(c) = colors.remove(&(x, old - i)) {
-                    colors.insert((x, new - i), c);
-                }
-            }
-        }
-        colors.retain(|p, _| points.contains(p));
-        Some((points, colors))
-    }
-    pub fn can_extend(&self) -> bool {
-        if let (Grid::Loom(w, h), Grid::Loom(x, y)) | (Grid::Free(w, h), Grid::Free(x, y)) =
-            (&self.grid, &self.draft)
-        {
-            return x >= w && y >= h && (x > w || y > h) && *x <= 300 && *y <= 300;
-        }
-        let (Grid::Tiers(w, a), Grid::Tiers(v, b)) = (&self.grid, &self.draft) else {
-            return false;
-        };
-        w == v
-            && a != b
-            && b.len() >= a.len()
-            && a.iter().zip(b).all(|(old, new)| {
-                old == new || (old.turn == 0 && old.bridge == new.bridge && old.size == new.size)
-            })
-    }
-
-    pub fn extend(&mut self) -> bool {
-        self.can_extend() && self.resize()
-    }
-    pub fn crop(&mut self) -> bool {
-        self.crop_loss().is_some() && self.resize()
-    }
-    fn resize(&mut self) -> bool {
-        let Some((points, colors)) = self.extension_preview() else {
-            return false;
-        };
-        self.ink.finish();
-        let previous: Vec<_> = self
-            .colors()
-            .keys()
-            .filter(|p| !colors.contains_key(p))
-            .copied()
-            .collect();
-        for p in previous {
-            self.ink.paint(p, None);
-        }
-        for (p, c) in colors {
-            self.ink.paint(p, Some(c));
-        }
-        self.ink
-            .finish_shape(self.grid.clone(), self.ink.strands.clone());
-        self.revision += 1;
-        self.grid.clone_from(&self.draft);
-        self.points = points;
-        self.clear_suggestions();
-        true
-    }
-
     pub fn create(&mut self) {
         self.revision += 1;
         self.grid.clone_from(&self.draft);
@@ -520,64 +433,5 @@ mod tests {
         assert!(e.colors().keys().all(|p| e.points().contains(p)));
         e.undo();
         assert!(e.colors().is_empty());
-    }
-}
-
-#[cfg(test)]
-mod extension_tests {
-    use super::*;
-    use crate::pattern::Tier;
-    #[test]
-    fn extension_preserves_ink_and_has_its_own_undo_step() {
-        let mut e = Editor::demo();
-        let before = e.colors().clone();
-        let initial = e.points().clone();
-        if let Grid::Tiers(_, rows) = &mut e.draft {
-            rows.push(Tier::new(9, 3));
-        }
-        assert!(e.extend());
-        assert_eq!(e.colors(), &before);
-        let p = (HALF, 25);
-        assert!(e.points().contains(&p));
-        e.stroke([p], Some(1), Some(p));
-        e.finish_stroke();
-        e.undo();
-        assert!(e.points().contains(&p));
-        assert_eq!(e.colors(), &before);
-        e.undo();
-        assert_eq!(e.points(), &initial);
-        assert_eq!(e.colors(), &before);
-        assert!(!e.previewing());
-    }
-    #[test]
-    fn crop_preserves_intersection_and_undo_recovers_removed_beads() {
-        for (from, to) in [
-            (Grid::Loom(3, 2), Grid::Loom(2, 4)),
-            (Grid::Free(3, 2), Grid::Free(2, 4)),
-        ] {
-            let mut e = Editor::demo();
-            e.draft = from.clone();
-            e.create();
-            e.stroke([(0, 1), (2, 0), (2, 1)], Some(3), None);
-            e.finish_stroke();
-            e.draft = to.clone();
-            assert_eq!(e.crop_loss(), Some(2));
-            assert!(!e.extend());
-            assert_eq!(e.colors().len(), 3);
-            assert!(e.crop());
-            assert_eq!(e.colors(), &BTreeMap::from([((0, 1), 3)]));
-            assert_eq!(e.points().len(), 8);
-            e.undo();
-            assert!(e.grid() == &from && e.colors().len() == 3);
-            e.redo();
-            assert!(e.grid() == &to && e.colors().len() == 1);
-        }
-    }
-    #[test]
-    fn replacing_a_tier_is_not_a_safe_extension() {
-        let mut e = Editor::demo();
-        e.draft = Grid::uniform(9, 5, 5);
-        assert!(!e.extend());
-        assert!(e.previewing());
     }
 }

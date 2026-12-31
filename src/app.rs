@@ -2,6 +2,7 @@
 mod canvas;
 mod construction;
 mod files;
+mod guide;
 mod materials;
 mod palette;
 mod photo;
@@ -34,6 +35,7 @@ enum Tool {
 
 pub(crate) struct Studio {
     editor: Editor,
+    guide: guide::Guide,
     files: files::Files,
     logo: Option<TextureHandle>,
     photo: photo::Photo,
@@ -41,7 +43,7 @@ pub(crate) struct Studio {
     log_open: bool,
     status: ReleaseState,
     sizing: Sizing,
-    preview: Option<canvas::Preview>,
+    preview: Option<crate::editor::resize::Preview>,
     construction: construction::History,
     strand_count: u16,
     trim: bool,
@@ -63,6 +65,7 @@ impl Studio {
     fn new() -> Self {
         Self {
             editor: Editor::demo(),
+            guide: Default::default(),
             files: files::Files {
                 saved: Some((0, Sizing::default(), false)),
                 ..Default::default()
@@ -138,6 +141,19 @@ impl Studio {
                             );
                         });
                 });
+        }
+        if !self.guide.active
+            && !self.files.print_open
+            && self.palette_edit.is_none()
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F6))
+        {
+            self.start_guide();
+        }
+        if self.guide.active {
+            self.read_rows(ui);
+            self.file_events(ui);
+            return;
         }
         if self.selection.revision != self.editor.revision
             || self.editor.previewing()

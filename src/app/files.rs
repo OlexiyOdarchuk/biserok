@@ -80,6 +80,7 @@ impl Studio {
         self.selection.cancel();
         self.construction = Default::default();
         self.tool = super::Tool::Draw;
+        self.guide = Default::default();
         self.editor = editor;
         self.line_start = None;
         crate::diagnostics::record(if path.is_some() {
@@ -220,6 +221,7 @@ impl Studio {
                 self.curved = false;
                 self.sizing = Sizing::default();
             }
+            self.guide = Default::default();
             self.editor.create();
             self.fit();
             self.materials = false;

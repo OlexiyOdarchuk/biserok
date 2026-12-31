@@ -13,6 +13,7 @@ mod pattern;
 mod png;
 mod print;
 mod project;
+mod rows;
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 mod update;
 use eframe::egui::{ColorImage, TextureOptions, ViewportBuilder};

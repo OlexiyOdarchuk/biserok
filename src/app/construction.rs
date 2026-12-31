@@ -1,5 +1,6 @@
 use super::Studio;
 use super::theme::{MUTED, WINE, bold};
+use crate::editor::resize::Action;
 use crate::pattern::{Grid, Tier};
 use eframe::egui::{self, *};
 #[derive(Default)]
@@ -215,11 +216,7 @@ impl Studio {
                     }
                 });
             if let Some(i) = remove {
-                rows.remove(i);
-                if let Some(t) = rows.first_mut() {
-                    t.bridge = 0;
-                    t.turn = 0;
-                }
+                remove_tier(rows, i);
             }
             ui.horizontal(|ui| {
                 let size = rows.last().map_or(5, |t| t.size);
@@ -290,23 +287,20 @@ impl Studio {
             self.fit();
             return;
         }
-        let extend = self.editor.can_extend();
-        let crop = self.editor.crop_loss();
-        let action = if crop.is_some() {
-            "Обрізати сітку"
-        } else if extend {
-            "Додати до малюнка"
-        } else {
-            "Створити за параметрами"
+        let choice = self.preview_action();
+        let action = match choice {
+            Action::Crop { .. } => "Обрізати сітку",
+            Action::Extend => "Додати до малюнка",
+            Action::Replace => "Створити за параметрами",
         };
-        if let Some(lost) = crop {
+        if let Action::Crop { lost } = choice {
             ui.colored_label(
                 WINE,
                 format!("Буде видалено {lost} зафарбованих бісерин. Ctrl+Z поверне їх."),
             );
         } else {
             ui.label(
-                RichText::new(if extend {
+                RichText::new(if choice == Action::Extend {
                     "Наявні кольори збережуться"
                 } else {
                     "Нова сітка очистить малюнок"
@@ -324,15 +318,53 @@ impl Studio {
             )
             .clicked()
         {
-            if extend || crop.is_some() {
-                if self.editor.extend() || self.editor.crop() {
-                    self.construction = History::default();
-                    crate::diagnostics::record("Змінено розмір конструкції");
+            let changed = match choice {
+                Action::Extend => self.editor.extend(),
+                Action::Crop { .. } => self.editor.crop(),
+                Action::Replace => {
+                    self.new_grid(None);
+                    return;
                 }
-            } else {
-                self.new_grid(None);
+            };
+            if changed {
+                self.construction = History::default();
+                crate::diagnostics::record("Змінено розмір конструкції");
             }
             self.fit();
         }
+    }
+}
+
+fn remove_tier(rows: &mut Vec<Tier>, i: usize) {
+    if rows.len() <= 1 || i >= rows.len() {
+        return;
+    }
+    let turn = rows.first().map_or(0, |t| t.turn);
+    rows.remove(i);
+    if let Some(t) = rows.first_mut() {
+        t.bridge = 0;
+        t.turn = turn;
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn deleting_lower_tiers_keeps_the_top_turn() {
+        let mut rows = vec![
+            Tier {
+                size: 5,
+                turn: 2,
+                bridge: 0,
+            },
+            Tier::new(7, 3),
+            Tier::new(9, 1),
+        ];
+        remove_tier(&mut rows, 2);
+        assert_eq!(rows.first().map(|r| r.turn), Some(2));
+        remove_tier(&mut rows, 0);
+        assert_eq!(rows.first().map(|r| (r.turn, r.bridge)), Some((2, 0)));
+        remove_tier(&mut rows, 0);
+        assert_eq!(rows.len(), 1);
     }
 }

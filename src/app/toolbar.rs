@@ -91,12 +91,22 @@ impl Studio {
                     if ui.available_width() > 730. {
                         ui.toggle_value(&mut self.photo.open, "Фото");
                     }
+                    if ui
+                        .add_enabled(!self.editor.previewing(), Button::new("По рядах"))
+                        .on_hover_text("Читання без редагування · F6")
+                        .clicked()
+                    {
+                        self.start_guide();
+                        ui.ctx().request_repaint();
+                    }
                     ui.separator();
-                    ui.label(match self.editor.draft {
-                        Grid::Tiers(..) => "Силянка",
-                        Grid::Free(..) => "Вільна",
-                        Grid::Loom(..) => "Гердан",
-                    });
+                    if ui.available_width() > 590. {
+                        ui.label(match self.editor.draft {
+                            Grid::Tiers(..) => "Силянка",
+                            Grid::Free(..) => "Вільна",
+                            Grid::Loom(..) => "Гердан",
+                        });
+                    }
                     if ui.button("Скасувати").on_hover_text("Ctrl+Z").clicked() {
                         self.undo();
                     }
