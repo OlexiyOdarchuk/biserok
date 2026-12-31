@@ -12,6 +12,7 @@ use eframe::egui::*;
 pub(super) struct LocalCopy {
     path: Option<std::path::PathBuf>,
     saved: Option<Vec<Point>>,
+    cursor: Option<usize>,
     error: String,
     confirm: bool,
 }
@@ -28,7 +29,8 @@ impl LocalCopy {
                 ..Default::default()
             };
         }
-        let saved = self.saved.as_ref() == Some(&route.steps);
+        let saved = self.saved.as_ref() == Some(&route.steps)
+            && self.cursor == route.current().map(|(i, _, _)| i);
         if saved {
             ui.strong("Маршрут збережено локально");
         } else if ui
@@ -42,6 +44,7 @@ impl LocalCopy {
             match storage::save(path, route) {
                 Ok(()) => {
                     self.saved = Some(route.steps.clone());
+                    self.cursor = route.current().map(|(i, _, _)| i);
                     self.error.clear();
                     self.confirm = false;
                 }
@@ -49,7 +52,15 @@ impl LocalCopy {
             }
         }
         if let Some(saved) = &self.saved {
-            ui.small(format!("Збережено кроків · {}", saved.len()));
+            if let Some(cursor) = self.cursor {
+                ui.small(format!(
+                    "Збережено на кроці {} із {}",
+                    cursor + 1,
+                    saved.len()
+                ));
+            } else {
+                ui.small(format!("Збережено кроків · {}", saved.len()));
+            }
             if self.confirm {
                 ui.label("Видалити локальну копію? Кроки залишаться на полотні.");
                 ui.horizontal(|ui| {
@@ -80,7 +91,92 @@ impl LocalCopy {
     }
 }
 
+fn weave(ui: &mut Ui, route: &mut Route, e: &Editor, focus: &mut Option<Point>) {
+    let Some((index, p, pass)) = route.current() else {
+        return;
+    };
+    let total = route.steps.len();
+    let mut step = index + 1;
+    ui.strong(format!("Крок {step} із {total}"));
+    ui.add(
+        ProgressBar::new(step as f32 / total as f32)
+            .desired_height(7.)
+            .fill(theme::WINE),
+    );
+    if let Some(&color) = e.colors().get(&p)
+        && let Some(swatch) = e.palette().0.get(color)
+    {
+        let [r, g, b] = swatch.rgb;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
+            ui.painter().circle(
+                rect.center(),
+                14.,
+                Color32::from_rgb(r, g, b),
+                Stroke::new(1., theme::MUTED),
+            );
+            ui.label(theme::bold(
+                &format!("{}  #{r:02X}{g:02X}{b:02X}", char::from(b'A' + color as u8)),
+                17.,
+            ));
+        });
+        if !swatch.code.is_empty() {
+            ui.label(format!("Артикул · {}", swatch.code));
+        }
+    }
+    ui.strong(format!("Ряд {} · прохід №{pass}", p.1 + 1));
+    ui.horizontal(|ui| {
+        if ui.add_enabled(step > 1, Button::new("Попередня")).clicked() {
+            step -= 1;
+        }
+        if ui
+            .add_enabled(step < total, Button::new("Наступна"))
+            .clicked()
+        {
+            step += 1;
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("Крок");
+        ui.add(DragValue::new(&mut step).range(1..=total));
+        if ui.button("Показати").clicked() {
+            *focus = Some(p);
+        }
+    });
+    if step != index + 1 {
+        route.seek(step - 1);
+        *focus = route.current().map(|(_, point, _)| point);
+    }
+    if index + 1 == total {
+        ui.strong("Остання бісерина маршруту");
+    }
+    ui.small("Пробіл — далі, Backspace — назад. Синє кільце позначає наступну бісерину.");
+    if ui.button("Редагувати маршрут").clicked() {
+        route.edit();
+    }
+}
+
 impl Studio {
+    pub(in crate::app) fn weave_key(&mut self, key: Key) -> bool {
+        let Some(route) = self.active_route() else {
+            return false;
+        };
+        let Some((index, _, _)) = route.current() else {
+            return false;
+        };
+        let next = match key {
+            Key::Space | Key::ArrowRight => index + 1,
+            Key::Backspace | Key::ArrowLeft => index.saturating_sub(1),
+            _ => return false,
+        };
+        route.seek(next);
+        let focus = route.current().map(|(_, p, _)| p);
+        if let Some(report) = &mut self.report {
+            report.focus = focus;
+        }
+        true
+    }
+
     pub(in crate::app) fn active_route(&mut self) -> Option<&mut Route> {
         if self.tab != Tab::Links || self.editor.previewing() || self.guide.active {
             return None;
@@ -104,7 +200,11 @@ impl Report {
             match storage::load(path, e) {
                 Ok(Some(route)) => {
                     self.local.saved = Some(route.steps.clone());
-                    self.focus = route.steps.last().copied();
+                    self.local.cursor = route.current().map(|(i, _, _)| i);
+                    self.focus = route
+                        .current()
+                        .map(|(_, point, _)| point)
+                        .or_else(|| route.steps.last().copied());
                     self.route = Some(route);
                     return;
                 }
@@ -118,7 +218,19 @@ impl Report {
         let Some(route) = self.route.as_mut() else {
             return;
         };
+        if route.current().is_some() {
+            ui.strong("Плетіння за маршрутом");
+            weave(ui, route, e, &mut self.focus);
+            self.local.controls(ui, path, route);
+            return;
+        }
         ui.strong("Маршрут нитки");
+        if !route.steps.is_empty() && route.proposal.is_empty() && ui.button("Плести").clicked()
+        {
+            route.seek(0);
+            self.focus = route.steps.first().copied();
+            return;
+        }
         if route.steps.is_empty() {
             ui.label("Клацніть першу зафарбовану бісерину, потім наступну.");
         } else {
@@ -190,6 +302,20 @@ pub(super) fn draw(route: &Route, painter: &Painter, radius: f32, screen: impl F
     let Some(&last) = route.steps.last() else {
         return;
     };
+    if let Some((i, p, _)) = route.current() {
+        let center = screen(p);
+        let size = radius.max(4.) + 4.;
+        if let Some(&next) = route.steps.get(i + 1) {
+            painter.circle_stroke(
+                screen(next),
+                radius.max(3.) + 1.,
+                Stroke::new(2., Color32::from_rgb(32, 112, 193)),
+            );
+        }
+        painter.circle_stroke(center, size, Stroke::new(5., Color32::WHITE));
+        painter.circle_stroke(center, size, Stroke::new(3., theme::WINE));
+        return;
+    }
     let gold = Color32::from_rgb(202, 125, 12);
     if route.steps.len() > 1 {
         let line: Vec<_> = route.steps.iter().copied().map(&screen).collect();

@@ -11,7 +11,7 @@ pub(super) fn save(path: &Path, route: &Route) -> io::Result<()> {
     if route.steps.is_empty() || !route.proposal.is_empty() {
         return Err(io::Error::other("Збережіть завершений перехід"));
     }
-    let bytes = serde_json::to_vec(&route.segments())?;
+    let bytes = serde_json::to_vec(&(route.segments(), route.current().map(|(i, _, _)| i)))?;
     if bytes.len() as u64 > LIMIT {
         return Err(io::Error::other("Завеликий маршрут"));
     }
@@ -32,10 +32,16 @@ pub(super) fn load(path: &Path, e: &Editor) -> io::Result<Option<Route>> {
     if bytes.len() as u64 > LIMIT {
         return Err(io::Error::other("Завеликий маршрут"));
     }
-    let segments = serde_json::from_slice(&bytes)?;
-    Route::restore(e, segments)
-        .map(Some)
-        .ok_or_else(|| io::Error::other("Маршрут не відповідає схемі"))
+    let (segments, cursor): (_, Option<usize>) = serde_json::from_slice(&bytes)?;
+    let mut route = Route::restore(e, segments)
+        .ok_or_else(|| io::Error::other("Маршрут не відповідає схемі"))?;
+    if let Some(i) = cursor {
+        if i >= route.steps.len() {
+            return Err(io::Error::other("Невідомий крок маршруту"));
+        }
+        route.seek(i);
+    }
+    Ok(Some(route))
 }
 
 #[cfg(test)]
@@ -70,13 +76,17 @@ mod tests {
         r.pick(&e, (2, 0));
         r.accept();
         r.pick(&e, (1, 0));
+        r.seek(2);
         save(&path, &r)?;
+        r.edit();
         r.pick(&e, (2, 0));
         r.pick(&e, (0, 0));
         assert!(save(&path, &r).is_err());
         let mut restored = load(&path, &e)?.ok_or_else(|| io::Error::other("missing route"))?;
         assert_eq!(restored.steps, [(0, 0), (1, 0), (2, 0), (1, 0)]);
         assert_eq!(restored.repeats(), 1);
+        assert_eq!(restored.current(), Some((2, (2, 0), 1)));
+        restored.edit();
         restored.undo();
         restored.undo();
         assert_eq!(restored.steps, [(0, 0)]);
@@ -104,9 +114,11 @@ mod tests {
             "[[[1,0]],[[1,0]]]",
             "[[[0,0]],[[2147483647,0]]]",
         ] {
-            fs::write(&path, data)?;
+            fs::write(&path, format!("[{data},null]"))?;
             assert!(load(&path, &e).is_err(), "{data}");
         }
+        fs::write(&path, "[[[[0,0]]],1]")?;
+        assert!(load(&path, &e).is_err());
         fs::File::create(&path)?.set_len(LIMIT + 1)?;
         assert!(load(&path, &e).is_err());
         Ok(())

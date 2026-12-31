@@ -12,6 +12,8 @@ pub enum Hint {
 }
 pub struct Route {
     graph: Connections,
+    cursor: Option<usize>,
+    passes: Vec<usize>,
     pub steps: Vec<Point>,
     pub proposal: Vec<Point>,
     pub hint: Hint,
@@ -23,6 +25,8 @@ impl Route {
     pub fn new(e: &Editor) -> Self {
         Self {
             graph: Connections::new(e),
+            cursor: None,
+            passes: vec![],
             steps: vec![],
             proposal: vec![],
             hint: Hint::None,
@@ -30,6 +34,18 @@ impl Route {
             actions: vec![],
             future: vec![],
         }
+    }
+    pub fn current(&self) -> Option<(usize, Point, usize)> {
+        let i = self.cursor?;
+        Some((i, *self.steps.get(i)?, *self.passes.get(i)?))
+    }
+    pub fn seek(&mut self, index: usize) {
+        if self.proposal.is_empty() {
+            self.cursor = self.steps.len().checked_sub(1).map(|last| index.min(last));
+        }
+    }
+    pub fn edit(&mut self) {
+        self.cursor = None;
     }
     pub fn segments(&self) -> Vec<&[Point]> {
         self.actions
@@ -70,6 +86,9 @@ impl Route {
         self.visits.get(p).copied().unwrap_or_default()
     }
     pub fn pick(&mut self, e: &Editor, p: Point) {
+        if self.cursor.is_some() {
+            return;
+        }
         self.dismiss();
         if !e.colors().contains_key(&p) {
             self.hint = Hint::Empty;
@@ -107,23 +126,32 @@ impl Route {
     fn append(&mut self, points: &[Point]) {
         self.actions.push(self.steps.len());
         for &p in points {
-            *self.visits.entry(p).or_default() += 1;
+            let count = self.visits.entry(p).or_default();
+            *count += 1;
+            self.passes.push(*count);
             self.steps.push(p);
         }
     }
     pub fn history(&self) -> (bool, bool) {
+        if self.cursor.is_some() {
+            return (false, false);
+        }
         (
             !self.proposal.is_empty() || !self.actions.is_empty(),
             !self.future.is_empty(),
         )
     }
     pub fn undo(&mut self) {
+        if self.cursor.is_some() {
+            return;
+        }
         let pending = !self.proposal.is_empty();
         self.dismiss();
         if pending {
             return;
         }
         if let Some(start) = self.actions.pop() {
+            self.passes.truncate(start);
             let removed = self.steps.split_off(start);
             for p in &removed {
                 if let Some(n) = self.visits.get_mut(p) {
@@ -137,6 +165,9 @@ impl Route {
         }
     }
     pub fn redo(&mut self) {
+        if self.cursor.is_some() {
+            return;
+        }
         if let Some(points) = self.future.pop() {
             self.dismiss();
             self.append(&points);
@@ -153,11 +184,8 @@ impl Route {
             }
         }
         let mut text = String::from("Крок\tРяд\tМісце зліва\tКолір\tПрохід");
-        let mut counts = BTreeMap::<Point, usize>::new();
-        for (index, &p) in self.steps.iter().enumerate() {
+        for (index, (&p, pass)) in self.steps.iter().zip(&self.passes).enumerate() {
             if let (Some(col), Some(&color)) = (positions.get(&p), e.colors().get(&p)) {
-                let pass = counts.entry(p).or_default();
-                *pass += 1;
                 text.push_str(&format!(
                     "\n{}\t{}\t{col}\t{}\t{pass}",
                     index + 1,
@@ -174,6 +202,33 @@ mod tests {
     use super::*;
     use crate::pattern::{Grid, HALF};
 
+    #[test]
+    fn weaving_is_read_only_and_counts_passes_at_the_current_step() {
+        let mut e = Editor::demo();
+        e.draft = Grid::Free(2, 1);
+        e.create();
+        e.stroke([(0, 0), (1, 0)], Some(3), None);
+        let mut r = Route::new(&e);
+        r.seek(0);
+        assert_eq!(r.current(), None);
+        r.pick(&e, (0, 0));
+        r.pick(&e, (1, 0));
+        r.pick(&e, (0, 0));
+        r.seek(0);
+        assert_eq!(r.current(), Some((0, (0, 0), 1)));
+        r.pick(&e, (1, 0));
+        r.undo();
+        assert_eq!(r.history(), (false, false));
+        assert_eq!(r.steps.len(), 3);
+        r.seek(usize::MAX);
+        assert_eq!(r.current(), Some((2, (0, 0), 2)));
+        r.edit();
+        r.undo();
+        assert_eq!(r.steps.len(), 2);
+        r.redo();
+        r.seek(2);
+        assert_eq!(r.current(), Some((2, (0, 0), 2)));
+    }
     #[test]
     fn jumps_require_confirmation_and_backtracking_counts_repeated_passes() {
         let mut e = Editor::demo();

@@ -249,8 +249,8 @@ one-based positions, including empty sites, and per-point pass numbers.
 
 Explicit local saves write confirmed segments atomically under routes/ in
 the local data directory. The filename uses the same canonical path and
-saved project digest as reading bookmarks. The payload contains only
-integer lattice coordinates in action order. The reader enforces an 8 MiB
+saved project digest as reading bookmarks. The payload contains integer lattice coordinates in action order and an
+optional weaving cursor. It contains no project names, paths or colors. The reader enforces an 8 MiB
 limit and checks each step against the painted graph before installing the
 whole walk. Reopening the thread panel restores the last saved walk, with
 undo boundaries. Pending suggestions and redo history remain transient.

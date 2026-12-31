@@ -122,8 +122,8 @@ impl Report {
             })
     }
     pub(super) fn contains(&self, p: &Point) -> bool {
-        if self.route.is_some() {
-            return true;
+        if let Some(route) = &self.route {
+            return route.current().is_none_or(|(_, point, _)| point == *p);
         }
         if let Some(gap) = self.single.and_then(|i| self.singles.get(i)) {
             return gap
@@ -362,6 +362,8 @@ mod tests {
         let report = s.report.as_mut().ok_or("report")?;
         report.click(&s.editor, (0, 0));
         report.click(&s.editor, (1, 0));
+        click(&ctx, &mut s, "Плести")?;
+        click(&ctx, &mut s, "Наступна")?;
         click(&ctx, &mut s, "Зберегти маршрут")?;
         assert!(!s.dirty());
         let mut next = Studio::new();
@@ -370,6 +372,10 @@ mod tests {
         next.tab = Tab::Links;
         click(&ctx, &mut next, "Маршрут нитки")?;
         assert_eq!(next.active_route().map(|r| r.steps.len()), Some(2));
+        assert_eq!(
+            next.active_route().and_then(|r| r.current()),
+            Some((1, (1, 0), 1))
+        );
         click(&ctx, &mut next, "Забути маршрут…")?;
         click(&ctx, &mut next, "Так, забути")?;
         assert!(!next.files.bookmarks.route_path().ok_or("path")?.exists());

@@ -289,11 +289,15 @@ impl Studio {
                     self.editor.dismiss();
                 } else if self.tab == inspect::Tab::Links {
                     self.editor.dismiss();
-                    ui.small(if self.active_route().is_some() {
-                        "Маршрут · клацайте бісерини по черзі · Ctrl+Z скасовує перехід"
-                    } else {
-                        "Огляд зв’язків · виберіть дві бісерини · Esc повертає до схеми"
-                    });
+                    ui.small(
+                        if self.active_route().is_some_and(|r| r.current().is_some()) {
+                            "Плетіння · Пробіл — наступна бісерина · Backspace — попередня"
+                        } else if self.active_route().is_some() {
+                            "Маршрут · клацайте бісерини по черзі · Ctrl+Z скасовує перехід"
+                        } else {
+                            "Огляд зв’язків · виберіть дві бісерини · Esc повертає до схеми"
+                        },
+                    );
                 } else if self.tool == Tool::Line {
                     self.editor.dismiss();
                     self.figures.bar(ui, &self.editor);
