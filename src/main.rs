@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod app;
 mod completion;
+mod diagnostics;
 mod editor;
 mod layout;
 mod motif;
@@ -16,6 +17,7 @@ fn main() -> eframe::Result {
     if update::windows::launch_cached() {
         return Ok(());
     }
+    diagnostics::start();
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/brand/biser-ok.png"))
         .map_err(|e| eframe::Error::AppCreation(Box::new(e)))?;
     let logo =
@@ -23,12 +25,13 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_icon(icon)
+            .with_drag_and_drop(true)
             .with_inner_size([1140., 720.])
             .with_min_inner_size([760., 460.]),
         ..Default::default()
     };
     eframe::run_native(
-        "БісерОК · Прототип",
+        "БісерОК",
         options,
         Box::new(|cc| {
             app::setup(&cc.egui_ctx);

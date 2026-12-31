@@ -14,7 +14,10 @@ impl ReleaseState {
             *self = match worker.try_recv() {
                 Ok(Ok(Some(version))) => Self::Ready(version),
                 Ok(Ok(None)) => Self::Current,
-                Ok(Err(_)) | Err(TryRecvError::Disconnected) => Self::Unavailable,
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                    crate::diagnostics::record("Перевірка оновлень недоступна");
+                    Self::Unavailable
+                }
                 Err(TryRecvError::Empty) => return,
             }
         }

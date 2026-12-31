@@ -1,7 +1,7 @@
 use super::Tool;
 use eframe::egui::*;
 
-pub(super) static COLORS: std::sync::LazyLock<[Color32; 8]> = std::sync::LazyLock::new(|| {
+pub(super) static COLORS: std::sync::LazyLock<[Color32; 24]> = std::sync::LazyLock::new(|| {
     crate::project::PALETTE.map(|[r, g, b]| Color32::from_rgb(r, g, b))
 });
 pub const WINE: Color32 = Color32::from_rgb(150, 52, 81);
@@ -73,7 +73,7 @@ pub fn setup(ctx: &Context) {
 }
 
 pub fn tool(ui: &mut Ui, tool: Tool, selected: bool, label: &str) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 49.), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 47.), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, label));
     let p = ui.painter();
     let color = if selected { DARK } else { INK };
@@ -123,6 +123,13 @@ pub fn tool(ui: &mut Ui, tool: Tool, selected: bool, label: &str) -> Response {
             ]);
             line(&[(-1., -7.), (7., 1.)]);
             line(&[(2., -5.), (6., -9.), (9., -6.), (5., -2.)]);
+        }
+        Tool::Strand => {
+            for y in [-8., 0., 8.] {
+                p.circle_stroke(center + vec2(-4., y), 2.8, stroke);
+            }
+            line(&[(6., -8.), (6., 8.)]);
+            line(&[(2., 4.), (6., 8.), (10., 4.)]);
         }
         Tool::Select => {
             for x in [-1., 1.] {

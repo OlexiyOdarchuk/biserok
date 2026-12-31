@@ -2,7 +2,66 @@ use super::Studio;
 use super::theme::{COLORS, LINE, MUTED, WINE, bold};
 use crate::pattern::{Grid, Tier};
 use eframe::egui::{self, *};
+#[derive(Default)]
+pub(super) struct History {
+    past: Vec<(Grid, bool)>,
+    future: Vec<(Grid, bool)>,
+    dragging: bool,
+    revision: u64,
+}
 impl Studio {
+    fn sync_construction_history(&mut self) {
+        if self.construction.revision != self.editor.revision {
+            self.construction = History {
+                revision: self.editor.revision,
+                ..History::default()
+            };
+        }
+    }
+
+    pub(super) fn change_construction(&mut self, grid: Grid, curved: bool) {
+        self.sync_construction_history();
+        if self.editor.draft != grid {
+            if !self.construction.dragging {
+                self.construction
+                    .past
+                    .push((self.editor.draft.clone(), self.curved));
+            }
+            self.construction.future.clear();
+            self.editor.draft = grid;
+        }
+        self.curved = curved;
+    }
+    pub(super) fn undo(&mut self) {
+        self.sync_construction_history();
+        if let Some((grid, curve)) = self.construction.past.pop() {
+            self.construction
+                .future
+                .push((self.editor.draft.clone(), self.curved));
+            self.editor.draft = grid;
+            self.curved = curve;
+            self.fit();
+        } else if self.editor.previewing() {
+            self.editor.cancel_preview();
+        } else {
+            self.construction = History::default();
+            self.editor.undo();
+        }
+    }
+    pub(super) fn redo(&mut self) {
+        self.sync_construction_history();
+        if let Some((grid, curve)) = self.construction.future.pop() {
+            self.construction
+                .past
+                .push((self.editor.draft.clone(), self.curved));
+            self.editor.draft = grid;
+            self.curved = curve;
+            self.fit();
+        } else if !self.editor.previewing() {
+            self.editor.redo();
+        }
+    }
+
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.materials, false, "Схема");
@@ -16,7 +75,13 @@ impl Studio {
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(19.), Sense::hover());
                     ui.painter()
                         .circle(rect.center(), 8., *c, Stroke::new(1., LINE));
-                    ui.monospace(format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b()));
+                    ui.monospace(format!(
+                        "{}  #{:02X}{:02X}{:02X}",
+                        char::from(b'A' + i as u8),
+                        c.r(),
+                        c.g(),
+                        c.b()
+                    ));
                     ui.label(format!("{n} шт."));
                 });
             }
@@ -26,23 +91,32 @@ impl Studio {
             ));
             return;
         }
+        let mut draft = self.editor.draft.clone();
+        let mut curved = self.curved;
         ui.add_space(4.);
         ui.label(bold("Конструкція", 17.));
         ui.horizontal(|ui| {
             if ui
-                .selectable_label(matches!(self.editor.draft, Grid::Tiers(..)), "Силянка")
+                .selectable_label(matches!(draft, Grid::Tiers(..)), "Силянка")
                 .clicked()
-                && !matches!(self.editor.draft, Grid::Tiers(..))
+                && !matches!(draft, Grid::Tiers(..))
             {
-                self.editor.draft =
-                    Grid::Tiers(9, vec![Tier::new(5, 0), Tier::new(7, 3), Tier::new(9, 0)]);
+                draft = Grid::Tiers(9, vec![Tier::new(5, 0), Tier::new(7, 3), Tier::new(9, 0)]);
             }
             if ui
-                .selectable_label(matches!(self.editor.draft, Grid::Loom(..)), "Гердан")
+                .selectable_label(matches!(draft, Grid::Loom(..)), "Гердан")
                 .clicked()
-                && !matches!(self.editor.draft, Grid::Loom(..))
+                && !matches!(draft, Grid::Loom(..))
             {
-                self.editor.draft = Grid::Loom(48, 18);
+                draft = Grid::Loom(48, 18);
+            }
+            if ui
+                .selectable_label(matches!(draft, Grid::Free(..)), "Вільна")
+                .on_hover_text("Малюйте довільну форму без контуру ромбів")
+                .clicked()
+                && !matches!(draft, Grid::Free(..))
+            {
+                draft = Grid::Free(48, 32);
             }
         });
         egui::Grid::new("parameters").num_columns(2).show(ui, |ui| {
@@ -51,24 +125,22 @@ impl Studio {
                 ui.add(DragValue::new(n).range(min..=max));
                 ui.end_row();
             };
-            match &mut self.editor.draft {
+            match &mut draft {
                 Grid::Tiers(w, _) => {
                     field("Ромбів у ряду", w, 60, 1);
                 }
-                Grid::Loom(w, h) => {
+                Grid::Loom(w, h) | Grid::Free(w, h) => {
                     field("Стовпців", w, 300, 1);
                     field("Рядів", h, 300, 1);
                 }
             }
         });
-        if matches!(self.editor.draft, Grid::Tiers(..)) {
+        if matches!(draft, Grid::Tiers(..)) {
             ui.horizontal(|ui| {
                 ui.label("Вигляд");
-                let flat = ui
-                    .selectable_value(&mut self.curved, false, "Прямо")
-                    .changed();
+                let flat = ui.selectable_value(&mut curved, false, "Прямо").changed();
                 if flat
-                    | ui.selectable_value(&mut self.curved, true, "Дуга")
+                    | ui.selectable_value(&mut curved, true, "Дуга")
                         .on_hover_text("Умовний вигляд комірця. Кількість бісеру не змінюється.")
                         .changed()
                 {
@@ -76,9 +148,21 @@ impl Studio {
                 }
             });
         }
-        if let Grid::Tiers(_, rows) = &mut self.editor.draft {
+        if matches!(draft, Grid::Free(..)) {
+            ui.small("Наносьте бісерини довільно. Порожні місця видно лише під курсором.");
+        }
+        if let Grid::Tiers(_, rows) = &mut draft {
+            if let Some(top) = rows.first_mut() {
+                ui.horizontal(|ui| {
+                    ui.label("Розворот угорі");
+                    ui.add(DragValue::new(&mut top.turn).range(0..=8))
+                        .on_hover_text("Бісерини між верхніми вершинами. 0 вимикає розворот.");
+                    if ui.small_button("2 шт.").clicked() {
+                        top.turn = 2;
+                    }
+                });
+            }
             if ui.button("Зразок   5×5  /  7×7  /  9×9").clicked() {
-                self.curved = true;
                 *rows = vec![Tier::new(5, 0), Tier::new(7, 3), Tier::new(9, 0)];
             }
             let mut remove = None;
@@ -136,6 +220,7 @@ impl Studio {
                 rows.remove(i);
                 if let Some(t) = rows.first_mut() {
                     t.bridge = 0;
+                    t.turn = 0;
                 }
             }
             ui.horizontal(|ui| {
@@ -149,26 +234,61 @@ impl Studio {
                 }
                 if ui
                     .add_enabled(rows.len() < 12 && size < 19, Button::new("+ Ширший ярус"))
-                    .on_hover_text("Додати більші ромби знизу й показати комірець дугою")
+                    .on_hover_text("Додати більші ромби знизу без зміни вигляду")
                     .clicked()
                 {
                     rows.push(Tier::new(size + 2, 0));
-                    self.curved = true;
                 }
             });
         }
         ui.collapsing("Розмір за зразком", |ui| {
-            self.sizing.show(ui, &mut self.editor.draft)
+            self.sizing.show(ui, &mut draft)
         });
+        let changed = draft != self.editor.draft;
+        self.change_construction(draft, curved);
+        self.construction.dragging =
+            (changed || self.construction.dragging) && ui.input(|i| i.pointer.primary_down());
         if self.editor.previewing() && ui.button("Повернутися до малюнка").clicked()
         {
             self.editor.cancel_preview();
+            self.construction = History::default();
+        }
+        if !self.editor.previewing() {
+            if matches!(self.editor.grid(), Grid::Tiers(..)) {
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(self.tool == super::Tool::Strand, "Низка вниз")
+                        .clicked()
+                    {
+                        self.tool = super::Tool::Strand;
+                        self.trim = false;
+                    }
+                    ui.small("Під однією бісериною");
+                });
+            }
+            if ui
+                .button("Очистити кольори")
+                .on_hover_text("Залишити форму. Ctrl+Z поверне кольори")
+                .clicked()
+            {
+                self.editor.clear_colors();
+            }
         }
         let extend = self.editor.can_extend();
         let action = if extend {
             "Додати до малюнка"
         } else {
-            "Створити порожню сітку"
+            if self.editor.previewing() {
+                "Створити за параметрами"
+            } else if matches!(self.editor.grid(), Grid::Tiers(..)) {
+                "Нова силянка · 5 ярусів"
+            } else {
+                if matches!(self.editor.grid(), Grid::Free(..)) {
+                    "Нове полотно · 48 × 32"
+                } else {
+                    "Новий гердан · 48 × 18"
+                }
+            }
         };
         ui.label(
             RichText::new(if extend {
@@ -189,7 +309,10 @@ impl Studio {
             .clicked()
         {
             if extend {
-                self.editor.extend();
+                if self.editor.extend() {
+                    self.construction = History::default();
+                    crate::diagnostics::record("Розширено конструкцію");
+                }
             } else {
                 self.new_grid();
             }

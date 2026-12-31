@@ -20,7 +20,7 @@ tips. Coordinates are unsuitable as persistent identifiers across resizes.
 
 ## Documents and printing
 
-`project.rs` encodes version 1 JSON with serde and serde_json. A coordinate is
+`project.rs` encodes versioned JSON with serde and serde_json. A coordinate is
 valid only with its exact grid. Validate geometry, unique positions, palette
 indices and measurements before installing a drawing. Limit input to 8 MiB.
 Use tempfile to stage and replace files on the destination volume.
@@ -99,7 +99,7 @@ drawing and picking. Curvature is illustrative. An appended tier preserves
 the old lattice as a prefix. Loom growth keeps the top-left origin and accepts only nondecreasing dimensions.
 A single command history interleaves color deltas with grid replacements.
 Undo and redo swap the stored values with the active ones. A new edit clears
-the redo stack. A no-op stroke leaves it intact. Documents retain version 1.
+the redo stack. A no-op stroke leaves it intact. Compatible documents retain version 1.
 
 `app/recent.rs` persists up to eight unique paths in recent.json beside the
 recovery file. Only the window owning the recovery lock writes the list.
@@ -119,3 +119,25 @@ Only the current window retains the structured motif. System copy writes
 a plain text table. Pasting places a preview before committing. The editor
 checks source and destination again, then submits all changed points as
 one stroke independent of mirror drawing. Project format v1 is unchanged.
+
+## 0.2.0 editor and local data
+
+Version 1 remains the default for original grids with palette indices 0–7.
+Version 2 permits indices 0–23, a free rectangular lattice, top tier turn
+positions and variable bottom strands stored as (column, length) pairs.
+The lattice hides unused positions in the editor. Strands are relative to
+the bottom of their column. Extension remaps their ink to the new edge.
+Shape and paint changes share a single undo step. Pending grid edits have
+their own history, invalidated on a new committed revision.
+
+The direct image dependency enables PNG, JPEG and WebP decoding for the
+floating reference window and animated WebP playback. Photo decoding runs
+on a worker with file and pixel limits. Only a scaled preview reaches egui.
+Neither source paths nor image bytes are part of project serialization.
+The welcome screen claims a per-profile marker with create_new only in
+0.2.0 and streams frames until completion or dismissal.
+
+Diagnostics keep up to 200 recent events in memory and periodically compact
+the local log. Record static event labels, error categories and panic source
+locations only. Clipboard export is explicit. The updater uses the existing
+release verification path independently of these UI features.

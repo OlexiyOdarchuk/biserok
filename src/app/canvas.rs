@@ -5,7 +5,15 @@ use super::{
 };
 use crate::layout::Layout;
 use crate::pattern::Grid;
+use crate::pattern::Point;
 use eframe::egui::*;
+use std::collections::{BTreeMap, BTreeSet};
+pub(super) struct Preview {
+    grid: Grid,
+    points: BTreeSet<Point>,
+    colors: BTreeMap<Point, usize>,
+    revision: u64,
+}
 impl Studio {
     pub(super) fn fit(&mut self) {
         self.zoom = 1.;
@@ -36,19 +44,30 @@ impl Studio {
         }
         let preview = self.editor.previewing();
         let grid = &self.editor.draft;
-        if preview && self.preview.as_ref().is_none_or(|(g, _)| g != grid) {
-            self.preview = Some((grid.clone(), grid.points()));
+        if preview
+            && self
+                .preview
+                .as_ref()
+                .is_none_or(|p| &p.grid != grid || p.revision != self.editor.revision)
+        {
+            let (points, colors) = self
+                .editor
+                .extension_preview()
+                .unwrap_or_else(|| (grid.points(), BTreeMap::new()));
+            self.preview = Some(Preview {
+                grid: grid.clone(),
+                points,
+                colors,
+                revision: self.editor.revision,
+            });
             self.zoom = 1.;
             self.pan = Vec2::ZERO;
         }
-        let points = if preview {
-            self.preview
-                .as_ref()
-                .map_or(self.editor.points(), |(_, p)| p)
-        } else {
-            self.editor.points()
+        let (points, colors) = match &self.preview {
+            Some(p) if preview => (&p.points, &p.colors),
+            _ => (self.editor.points(), self.editor.colors()),
         };
-        let layout = Layout::new(grid, self.curved);
+        let layout = Layout::drawing(grid, self.curved, points);
         let (w, h) = layout.size();
         let size = vec2(w, h);
         let extension = self.editor.can_extend();
@@ -92,6 +111,7 @@ impl Studio {
                 Stroke::new(1., WINE.gamma_multiply(0.6)),
             );
         }
+        let mut strand = None;
         let mut hits = Vec::new();
         let mut nearest_point = None;
         let mut picked = None;
@@ -101,6 +121,19 @@ impl Studio {
             let pos = origin + vec2(x, y) * step;
             if !rect.expand(radius).contains(pos) {
                 continue;
+            }
+            if self.tool == Tool::Strand
+                && !preview
+                && !moving
+                && response
+                    .hover_pos()
+                    .is_some_and(|p| p.distance(pos) <= radius)
+                && self.editor.strand_end(point)
+            {
+                painter.circle_stroke(pos, radius + 2., Stroke::new(2., WINE));
+                if response.clicked() {
+                    strand = Some(point);
+                }
             }
             if mirrored
                 && response
@@ -124,7 +157,7 @@ impl Studio {
                     match self.tool {
                         Tool::Draw | Tool::Erase => hits.push(point),
                         Tool::Pick => picked = self.editor.colors().get(&point).copied(),
-                        Tool::Pan | Tool::Select => {}
+                        Tool::Pan | Tool::Strand | Tool::Select => {}
                     }
                 }
             }
@@ -144,14 +177,18 @@ impl Studio {
                 painter.circle_filled(pos, radius * 0.19, WINE);
                 continue;
             }
+            if matches!(grid, Grid::Free(..))
+                && !colors.contains_key(&point)
+                && !response
+                    .hover_pos()
+                    .is_some_and(|p| p.distance(pos) <= radius)
+            {
+                continue;
+            }
             let color = if preview && !extension {
                 Some(Color32::from_rgb(211, 170, 167))
             } else {
-                self.editor
-                    .colors()
-                    .get(&point)
-                    .and_then(|&i| COLORS.get(i))
-                    .copied()
+                colors.get(&point).and_then(|&i| COLORS.get(i)).copied()
             };
             painter.circle(
                 pos,
@@ -170,6 +207,14 @@ impl Studio {
                     Color32::from_white_alpha(94),
                 );
             }
+        }
+        if let Some(p) = strand {
+            if self.trim {
+                self.editor.remove_strand(p);
+            } else {
+                self.editor.add_strand(p, self.strand_count, self.color);
+            }
+            ui.ctx().request_repaint();
         }
         if self.tool == Tool::Select && !preview && !moving {
             self.selection_canvas(&response, &painter, &layout, origin, step, radius);

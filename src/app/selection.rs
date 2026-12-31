@@ -122,7 +122,7 @@ impl Studio {
                     p.motif.reflect();
                 }
                 if ui
-                    .button(if matches!(self.editor.grid(), Grid::Loom(..)) {
+                    .button(if !matches!(self.editor.grid(), Grid::Tiers(..)) {
                         "Поворот 90°"
                     } else {
                         "Поворот 180°"

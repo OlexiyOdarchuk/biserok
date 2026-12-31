@@ -7,10 +7,19 @@ pub const HALF: i32 = 2520;
 pub struct Tier {
     pub size: i32,
     pub bridge: i32,
+    #[serde(default, skip_serializing_if = "skip_zero")]
+    pub turn: u8,
+}
+fn skip_zero(n: &u8) -> bool {
+    *n == 0
 }
 impl Tier {
     pub fn new(size: i32, bridge: i32) -> Self {
-        Self { size, bridge }
+        Self {
+            size,
+            bridge,
+            turn: 0,
+        }
     }
 }
 
@@ -18,6 +27,7 @@ impl Tier {
 pub enum Grid {
     Tiers(i32, Vec<Tier>),
     Loom(i32, i32),
+    Free(i32, i32),
 }
 
 impl Grid {
@@ -29,9 +39,13 @@ impl Grid {
         };
         Self::Tiers(w, rows)
     }
+    pub fn needs_v2(&self) -> bool {
+        matches!(self, Self::Free(..))
+            || matches!(self,Self::Tiers(_,rows) if rows.first().is_some_and(|t|t.turn!=0))
+    }
     pub fn bounds(&self) -> Point {
         match self {
-            Self::Loom(w, h) => (w - 1, h - 1),
+            Self::Loom(w, h) | Self::Free(w, h) => (w - 1, h - 1),
             Self::Tiers(w, rows) => (
                 2 * w * HALF,
                 rows.iter()
@@ -51,12 +65,19 @@ impl Grid {
                         || t.size % 2 == 0
                         || !(0..=100).contains(&t.bridge)
                         || (i == 0 && t.bridge != 0)
+                        || t.turn > 8
+                        || (i > 0 && t.turn > 0)
                     {
                         return BTreeSet::new();
                     }
                     let r = t.size / 2;
                     for x in 0..*w {
                         let center = (2 * x + 1) * HALF;
+                        if x + 1 < *w {
+                            for n in 1..=i32::from(t.turn) {
+                                points.insert((center + 2 * HALF * n / (i32::from(t.turn) + 1), 0));
+                            }
+                        }
                         for n in 1..=t.bridge {
                             points.insert((center, top + n));
                         }
@@ -71,7 +92,9 @@ impl Grid {
                     top += 2 * r + t.bridge + i32::from(t.bridge > 0);
                 }
             }
-            Self::Loom(w, h) if (1..=300).contains(w) && (1..=300).contains(h) => {
+            Self::Loom(w, h) | Self::Free(w, h)
+                if (1..=300).contains(w) && (1..=300).contains(h) =>
+            {
                 points.extend((0..*w).flat_map(|x| (0..*h).map(move |y| (x, y))));
             }
             _ => {}
@@ -80,14 +103,37 @@ impl Grid {
     }
 }
 
-enum Change {
-    Paint(Stroke),
-    Extend(Grid),
+pub type Strands = BTreeMap<i32, u16>;
+
+pub fn bottom(points: &BTreeSet<Point>, x: i32) -> Option<i32> {
+    points
+        .range((x, 0)..=(x, i32::MAX))
+        .next_back()
+        .map(|p| p.1)
+}
+
+pub fn attach(points: &mut BTreeSet<Point>, strands: &Strands) -> bool {
+    for (&x, &count) in strands {
+        let Some(y) = bottom(points, x) else {
+            return false;
+        };
+        if !(1..=100).contains(&count) {
+            return false;
+        }
+        points.extend((1..=i32::from(count)).map(|n| (x, y + n)));
+    }
+    true
+}
+
+struct Change {
+    paint: Stroke,
+    shape: Option<(Grid, Strands)>,
 }
 type Stroke = BTreeMap<Point, Option<usize>>;
 #[derive(Default)]
 pub struct Ink {
     pub colors: BTreeMap<Point, usize>,
+    pub strands: Strands,
     current: Stroke,
     history: Vec<Change>,
     future: Vec<Change>,
@@ -115,50 +161,53 @@ impl Ink {
         true
     }
     pub fn finish(&mut self) {
+        self.record(None);
+    }
+    pub fn finish_shape(&mut self, previous: Grid, strands: Strands) {
+        let old = std::mem::replace(&mut self.strands, strands);
+        self.record(Some((previous, old)));
+    }
+    fn record(&mut self, shape: Option<(Grid, Strands)>) {
         self.current
             .retain(|p, old| self.colors.get(p).copied() != *old);
-        if !self.current.is_empty() {
+        if !self.current.is_empty() || shape.is_some() {
             self.future.clear();
-            self.history
-                .push(Change::Paint(std::mem::take(&mut self.current)));
+            self.history.push(Change {
+                paint: std::mem::take(&mut self.current),
+                shape,
+            });
         }
-    }
-    pub fn record_extension(&mut self, previous: Grid) {
-        self.finish();
-        self.future.clear();
-        self.history.push(Change::Extend(previous));
     }
     pub fn undo(&mut self, grid: &mut Grid) -> bool {
         self.finish();
-        Self::exchange(&mut self.colors, grid, &mut self.history, &mut self.future)
+        let Some(mut change) = self.history.pop() else {
+            return false;
+        };
+        self.exchange(grid, &mut change);
+        self.future.push(change);
+        true
     }
     pub fn redo(&mut self, grid: &mut Grid) -> bool {
         self.finish();
-        Self::exchange(&mut self.colors, grid, &mut self.future, &mut self.history)
-    }
-    // Swapping the stored values makes the same command its own inverse.
-    fn exchange(
-        colors: &mut BTreeMap<Point, usize>,
-        grid: &mut Grid,
-        from: &mut Vec<Change>,
-        to: &mut Vec<Change>,
-    ) -> bool {
-        let Some(mut change) = from.pop() else {
+        let Some(mut change) = self.future.pop() else {
             return false;
         };
-        match &mut change {
-            Change::Paint(stroke) => {
-                for (&p, old) in stroke {
-                    *old = match *old {
-                        Some(c) => colors.insert(p, c),
-                        None => colors.remove(&p),
-                    };
-                }
-            }
-            Change::Extend(previous) => std::mem::swap(previous, grid),
-        }
-        to.push(change);
+        self.exchange(grid, &mut change);
+        self.history.push(change);
         true
+    }
+    // Swap only the affected positions, including displaced strands.
+    fn exchange(&mut self, grid: &mut Grid, change: &mut Change) {
+        for (&p, old) in &mut change.paint {
+            *old = match *old {
+                Some(c) => self.colors.insert(p, c),
+                None => self.colors.remove(&p),
+            };
+        }
+        if let Some((previous, strands)) = &mut change.shape {
+            std::mem::swap(previous, grid);
+            std::mem::swap(strands, &mut self.strands);
+        }
     }
 }
 
@@ -177,7 +226,7 @@ impl Grid {
         let scale = |n: i32, step: i32| i64::from(n) * i64::from(step);
         match self {
             Self::Tiers(w, rows) => (scale(*w, x) + i64::from(clasp), scale(rows.len() as i32, y)),
-            Self::Loom(w, h) => (scale(*w, x), scale(*h, y) + i64::from(clasp)),
+            Self::Loom(w, h) | Self::Free(w, h) => (scale(*w, x), scale(*h, y) + i64::from(clasp)),
         }
     }
 }
@@ -186,6 +235,22 @@ impl Grid {
 mod tests {
     use super::*;
 
+    #[test]
+    fn turns_bridge_only_the_top_row() {
+        let mut first = Tier::new(5, 0);
+        first.turn = 2;
+        let p = Grid::Tiers(3, vec![first, Tier::new(5, 0)]).points();
+        let x = HALF + 2 * HALF / 3;
+        assert!(p.contains(&(x, 0)) && p.contains(&(5 * HALF - 2 * HALF / 3, 0)));
+        assert!(!p.contains(&(x, 4)));
+        assert_eq!(p.len(), Grid::uniform(3, 2, 3).points().len() + 4);
+        assert!(Grid::Tiers(1, vec![first, first]).points().is_empty());
+    }
+    #[test]
+    fn free_canvas_has_no_predetermined_diamond() {
+        assert_eq!(Grid::Free(6, 5).points().len(), 30);
+        assert!(Grid::Free(301, 1).points().is_empty());
+    }
     #[test]
     fn shared_vertices_are_unique() {
         assert_eq!(Grid::uniform(1, 1, 3).points().len(), 8);
