@@ -3,10 +3,15 @@ use crate::{editor::Editor, layout::Layout, pattern::Grid};
 use image::{ImageEncoder, Rgba, RgbaImage};
 use std::io;
 
-pub fn render(editor: &Editor, curved: bool) -> io::Result<Vec<u8>> {
+pub fn raster(
+    editor: &Editor,
+    curved: bool,
+    preview: Option<&crate::motif::Fragment>,
+    limit: f32,
+) -> RgbaImage {
     let layout = Layout::drawing(editor.grid(), curved, editor.points());
     let (w, h) = layout.size();
-    let step = 24_f32.min(4096. / (1. + w.max(h)));
+    let step = 24_f32.min(limit / (1. + w.max(h)));
     let mut image = RgbaImage::new(
         ((w + 1.) * step).ceil() as u32,
         ((h + 1.) * step).ceil() as u32,
@@ -16,6 +21,7 @@ pub fn render(editor: &Editor, curved: bool) -> io::Result<Vec<u8>> {
         let color = editor
             .colors()
             .get(&point)
+            .or_else(|| preview?.insert.get(&point))
             .and_then(|&i| editor.palette().0.get(i));
         if color.is_none() && matches!(editor.grid(), Grid::Free(..)) {
             continue;
@@ -39,6 +45,10 @@ pub fn render(editor: &Editor, curved: bool) -> io::Result<Vec<u8>> {
             }
         }
     }
+    image
+}
+pub fn render(editor: &Editor, curved: bool) -> io::Result<Vec<u8>> {
+    let image = raster(editor, curved, None, 4096.);
     let mut bytes = Vec::new();
     image::codecs::png::PngEncoder::new(&mut bytes)
         .write_image(

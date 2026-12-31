@@ -19,8 +19,37 @@ pub(super) struct Draft {
     swatch: Swatch,
     hex: String,
     target: usize,
+    from_photo: bool,
 }
 impl Studio {
+    pub(super) fn sample_color(&mut self, rgb: [u8; 3]) {
+        if self.editor.previewing() {
+            return;
+        }
+        let palette = &self.editor.palette().0;
+        if let Some(i) = palette.iter().position(|s| s.rgb == rgb) {
+            self.choose_color(i);
+            return;
+        }
+        let counts = crate::materials::counts(&self.editor);
+        let index = palette
+            .iter()
+            .zip(counts)
+            .zip(PALETTE)
+            .position(|((s, n), preset)| n == 0 && s.code.is_empty() && s.rgb == preset)
+            .unwrap_or(self.color);
+        self.palette_edit = Some(Draft {
+            index,
+            swatch: Swatch {
+                rgb,
+                code: String::new(),
+            },
+            hex: hex(rgb),
+            target: index,
+            from_photo: true,
+        });
+    }
+
     pub(super) fn edit_color(&mut self, index: usize) {
         if let Some(s) = self.editor.palette().0.get(index) {
             self.palette_edit = Some(Draft {
@@ -28,6 +57,7 @@ impl Studio {
                 swatch: s.clone(),
                 hex: hex(s.rgb),
                 target: index,
+                from_photo: false,
             });
         }
     }
@@ -35,6 +65,7 @@ impl Studio {
         let Some(d) = &mut self.palette_edit else {
             return;
         };
+        let mut select = None;
         let modal = Modal::new(Id::unique("edit-color")).show(ctx, |ui| {
             ui.set_width(340.);
             let count = self
@@ -47,6 +78,18 @@ impl Studio {
                 "Колір {} · {count} шт.",
                 char::from(b'A' + d.index as u8)
             ));
+            if d.from_photo {
+                let preset = PALETTE.get(d.index);
+                let previous = self.editor.palette().0.get(d.index);
+                if count > 0 || previous.is_some_and(|s| !s.code.is_empty() || Some(&s.rgb) != preset) {
+                    ui.colored_label(
+                        super::theme::WINE,
+                        "Вільних стандартних кольорів немає. Заміна змінить вибраний колір і його артикул.",
+                    );
+                } else {
+                    ui.small("Колір із фото · невикористана позиція палітри");
+                }
+            }
             ui.horizontal(|ui| {
                 if ui.color_edit_button_srgb(&mut d.swatch.rgb).changed() {
                     d.hex = hex(d.swatch.rgb);
@@ -99,8 +142,10 @@ impl Studio {
                 .clicked()
             {
                 self.editor.set_swatch(d.index, d.swatch.clone());
+                if d.from_photo{select=Some(d.index);}
                 ui.close();
             }
+            if d.from_photo{if ui.button("Скасувати").clicked(){ui.close();} return;}
             ui.separator();
             ui.label("Замінити всі бісерини цього кольору на");
             Grid::new("target-color").num_columns(8).show(ui, |ui| {
@@ -140,6 +185,9 @@ impl Studio {
                 }
             });
         });
+        if let Some(i) = select {
+            self.choose_color(i);
+        }
         if modal.should_close() {
             self.palette_edit = None;
         }
@@ -155,5 +203,31 @@ mod tests {
         for bad in ["##ffffff", "fff", "00ff00ff", "00ФФ", "+fffff"] {
             assert!(parse_hex(bad).is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod sampling {
+    use super::*;
+    #[test]
+    fn a_photo_never_overwrites_a_custom_or_used_slot_silently() {
+        let mut s = Studio::new();
+        s.editor.set_swatch(
+            3,
+            Swatch {
+                rgb: [1, 2, 3],
+                code: "Ч1".into(),
+            },
+        );
+        let rev = s.editor.revision;
+        s.sample_color([11, 22, 33]);
+        let d = s.palette_edit.as_ref();
+        assert_eq!(d.map(|d| d.index), Some(4));
+        assert_eq!(d.map(|d| d.swatch.rgb), Some([11, 22, 33]));
+        assert_eq!(s.editor.revision, rev);
+        s.palette_edit = None;
+        s.sample_color([1, 2, 3]);
+        assert_eq!(s.color, 3);
+        assert!(s.palette_edit.is_none());
     }
 }

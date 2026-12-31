@@ -41,6 +41,7 @@ pub(crate) struct Studio {
     files: files::Files,
     logo: Option<TextureHandle>,
     photo: photo::Photo,
+    trace: Option<photo::trace::Trace>,
     palette_edit: Option<palette::Draft>,
     log_open: bool,
     help_open: bool,
@@ -78,6 +79,7 @@ impl Studio {
             logo: None,
             palette_edit: None,
             photo: Default::default(),
+            trace: None,
             log_open: false,
             help_open: false,
             status: ReleaseState::Manual,
@@ -116,12 +118,27 @@ impl Studio {
         studio
     }
     fn show(&mut self, ui: &mut Ui) {
-        let help_was_open = self.help_open;
-        self.help(ui.ctx());
-        let blocked = help_was_open || self.help_open;
+        let was_blocked = self.help_open || self.trace.is_some();
+        if self.trace.is_none() {
+            self.help(ui.ctx());
+        }
+        self.trace_dialog(ui.ctx());
+        let blocked = was_blocked || self.help_open;
         self.color_dialog(ui.ctx());
         self.status.poll();
-        self.photo.show(ui.ctx());
+        let can_pick = !self.editor.previewing()
+            && self.palette_edit.is_none()
+            && !self.guide.active
+            && !self.files.print_open
+            && !blocked;
+        if self.trace.is_none()
+            && let Some(action) = self.photo.show(ui.ctx(), can_pick)
+        {
+            match action {
+                photo::Action::Pick(rgb) => self.sample_color(rgb),
+                photo::Action::Trace => self.preview_photo(ui.ctx()),
+            }
+        }
         if self.log_open {
             Window::new("Журнал подій")
                 .open(&mut self.log_open)

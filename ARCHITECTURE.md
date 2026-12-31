@@ -168,3 +168,11 @@ inspection. connections.rs adds manual strands and uses four neighbors for
 rectangular grids. Connected components ignore empty positions and use all
 paint colors. A shortest path uses breadth-first search. Neither test
 determines the physical feasibility of a stitch.
+
+The reference photo worker keeps a single shared downsampled image and
+bins at most 65,536 samples to suggest distinct colors. The picker maps
+window coordinates back through the image transform. app/photo/trace.rs
+uses the same normalized transform as the underlay. It samples bead
+centers, finds nearby palette colors with weighted RGB distance and stages
+only empty positions. A bounded PNG raster preview precedes a single
+undoable fragment. The source remains local and is never serialized.

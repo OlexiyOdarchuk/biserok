@@ -420,7 +420,10 @@ impl Studio {
             self.print_dialog(ui);
         }
         let key = |m, k| {
-            !self.help_open && self.palette_edit.is_none() && ui.input_mut(|i| i.consume_key(m, k))
+            !self.help_open
+                && self.trace.is_none()
+                && self.palette_edit.is_none()
+                && ui.input_mut(|i| i.consume_key(m, k))
         };
         if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
             self.save(true);
