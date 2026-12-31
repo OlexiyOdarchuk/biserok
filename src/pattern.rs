@@ -39,10 +39,6 @@ impl Grid {
         };
         Self::Tiers(w, rows)
     }
-    pub fn needs_v2(&self) -> bool {
-        matches!(self, Self::Free(..))
-            || matches!(self,Self::Tiers(_,rows) if rows.first().is_some_and(|t|t.turn!=0))
-    }
     pub fn bounds(&self) -> Point {
         match self {
             Self::Loom(w, h) | Self::Free(w, h) => (w - 1, h - 1),
@@ -126,12 +122,14 @@ pub fn attach(points: &mut BTreeSet<Point>, strands: &Strands) -> bool {
 }
 
 struct Change {
+    swatch: Option<(usize, crate::palette::Swatch)>,
     paint: Stroke,
     shape: Option<(Grid, Strands)>,
 }
 type Stroke = BTreeMap<Point, Option<usize>>;
 #[derive(Default)]
 pub struct Ink {
+    pub palette: crate::palette::Palette,
     pub colors: BTreeMap<Point, usize>,
     pub strands: Strands,
     current: Stroke,
@@ -160,6 +158,23 @@ impl Ink {
         }
         true
     }
+    pub fn set_swatch(&mut self, i: usize, next: crate::palette::Swatch) -> bool {
+        if !next.valid() || self.palette.0.get(i).is_none_or(|s| s == &next) {
+            return false;
+        }
+        self.finish();
+        let Some(slot) = self.palette.0.get_mut(i) else {
+            return false;
+        };
+        let old = std::mem::replace(slot, next);
+        self.future.clear();
+        self.history.push(Change {
+            swatch: Some((i, old)),
+            paint: Stroke::new(),
+            shape: None,
+        });
+        true
+    }
     pub fn finish(&mut self) {
         self.record(None);
     }
@@ -173,6 +188,7 @@ impl Ink {
         if !self.current.is_empty() || shape.is_some() {
             self.future.clear();
             self.history.push(Change {
+                swatch: None,
                 paint: std::mem::take(&mut self.current),
                 shape,
             });
@@ -198,6 +214,11 @@ impl Ink {
     }
     // Swap only the affected positions, including displaced strands.
     fn exchange(&mut self, grid: &mut Grid, change: &mut Change) {
+        if let Some((i, old)) = &mut change.swatch
+            && let Some(slot) = self.palette.0.get_mut(*i)
+        {
+            std::mem::swap(slot, old);
+        }
         for (&p, old) in &mut change.paint {
             *old = match *old {
                 Some(c) => self.colors.insert(p, c),

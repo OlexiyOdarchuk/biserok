@@ -1,3 +1,4 @@
+use crate::palette::{PALETTE, Palette};
 use crate::{
     editor::Editor,
     pattern::{Grid, Point},
@@ -8,32 +9,6 @@ use std::{
     io::{self, Read, Write},
     path::Path,
 };
-pub const PALETTE: [[u8; 3]; 24] = [
-    [150, 52, 81],
-    [222, 63, 53],
-    [233, 168, 59],
-    [40, 115, 92],
-    [54, 100, 164],
-    [117, 78, 137],
-    [42, 37, 42],
-    [255, 255, 255],
-    [247, 203, 207],
-    [235, 114, 155],
-    [184, 35, 108],
-    [106, 17, 42],
-    [251, 239, 202],
-    [242, 133, 39],
-    [163, 89, 44],
-    [93, 59, 50],
-    [161, 207, 93],
-    [46, 154, 102],
-    [58, 182, 182],
-    [21, 73, 75],
-    [163, 211, 245],
-    [61, 145, 223],
-    [28, 44, 105],
-    [182, 151, 210],
-];
 #[derive(Serialize, Deserialize, PartialEq, Clone, Copy)]
 pub struct Sample {
     pub x: i32,
@@ -60,6 +35,7 @@ impl Default for Sizing {
 #[derive(Serialize, Deserialize)]
 pub struct Project {
     version: u32,
+    palette: Palette,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     strands: Vec<(i32, u16)>,
     grid: Grid,
@@ -70,14 +46,8 @@ pub struct Project {
 impl Project {
     pub fn capture(editor: &Editor, sizing: &Sizing, curved: bool) -> Self {
         Self {
-            version: if !editor.grid().needs_v2()
-                && editor.strands().is_empty()
-                && editor.colors().values().all(|&i| i < 8)
-            {
-                1
-            } else {
-                2
-            },
+            version: 3,
+            palette: editor.palette().clone(),
             strands: editor.strands().iter().map(|(&x, &n)| (x, n)).collect(),
             grid: editor.grid().clone(),
             beads: editor.colors().iter().map(|(&p, &c)| (p, c)).collect(),
@@ -96,8 +66,8 @@ impl Project {
             )
         };
         let s = self.sizing;
-        if !(1..=2).contains(&self.version)
-            || (self.version == 1 && (!self.strands.is_empty() || self.grid.needs_v2()))
+        if self.version != 3
+            || self.palette.0.iter().any(|s| !s.valid())
             || !(0..=100000).contains(&s.clasp)
             || [s.target, s.mesh.x, s.mesh.y, s.loom.x, s.loom.y]
                 .into_iter()
@@ -120,16 +90,12 @@ impl Project {
         }
         let mut colors = BTreeMap::new();
         for (p, c) in self.beads {
-            if (self.version == 1 && c >= 8)
-                || c >= PALETTE.len()
-                || !points.contains(&p)
-                || colors.insert(p, c).is_some()
-            {
+            if c >= PALETTE.len() || !points.contains(&p) || colors.insert(p, c).is_some() {
                 return Err(invalid());
             }
         }
         Ok((
-            Editor::from_drawing(self.grid, points, colors, strands),
+            Editor::from_drawing(self.grid, points, colors, strands, self.palette),
             s,
             self.curved,
         ))
@@ -143,6 +109,20 @@ pub fn load(path: &Path) -> io::Result<(Editor, Sizing, bool)> {
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > LIMIT {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "Завеликий файл"));
+    }
+    #[derive(Deserialize)]
+    struct Header {
+        version: u32,
+    }
+    let header: Header = serde_json::from_slice(&bytes)?;
+    if header.version != 3 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "Формат .biser v{} не підтримується. Відкрийте схему у форматі v3.",
+                header.version
+            ),
+        ));
     }
     serde_json::from_slice::<Project>(&bytes)?.open()
 }
@@ -161,12 +141,49 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn new_features_only_require_v2_when_used() -> io::Result<()> {
+    fn custom_palette_round_trips_and_undo_restores_defaults() -> io::Result<()> {
         let mut e = Editor::demo();
-        assert_eq!(Project::capture(&e, &Sizing::default(), false).version, 1);
+        let custom = crate::palette::Swatch {
+            rgb: [0, 128, 255],
+            code: "Ч-073".into(),
+        };
+        assert!(e.set_swatch(0, custom.clone()));
+        assert!(!e.set_swatch(0, custom.clone()));
+        assert!(!e.set_swatch(24, custom.clone()));
+        let p = Project::capture(&e, &Sizing::default(), false);
+        assert_eq!(p.version, 3);
+        let (mut loaded, _, _) = serde_json::from_slice::<Project>(&p.encode()?)?.open()?;
+        assert_eq!(loaded.palette().0.first(), Some(&custom));
+        loaded.undo();
+        assert_eq!(loaded.revision, 0);
+        e.undo();
+        assert_eq!(Project::capture(&e, &Sizing::default(), false).version, 3);
+        e.redo();
+        assert_eq!(e.palette().0.first(), Some(&custom));
+        let mut invalid = p;
+        invalid.version = 2;
+        assert!(invalid.open().is_err());
+        Ok(())
+    }
+    #[test]
+    fn replace_all_is_one_undo_step() {
+        let mut e = Editor::demo();
+        let original = e.colors().clone();
+        assert!(!e.replace_color(0, 24));
+        assert!(!e.replace_color(0, 0));
+        assert!(e.replace_color(0, 23));
+        assert!(e.colors().values().all(|&i| i != 0));
+        assert_eq!(e.colors().len(), original.len());
+        e.undo();
+        assert_eq!(e.colors(), &original);
+    }
+    #[test]
+    fn strands_round_trip() -> io::Result<()> {
+        let mut e = Editor::demo();
+        assert_eq!(Project::capture(&e, &Sizing::default(), false).version, 3);
         assert!(e.add_strand((crate::pattern::HALF, 24), 3, 23));
         let p = Project::capture(&e, &Sizing::default(), true);
-        assert_eq!(p.version, 2);
+        assert_eq!(p.version, 3);
         let (loaded, _, _) = serde_json::from_slice::<Project>(&p.encode()?)?.open()?;
         assert_eq!(loaded.points(), e.points());
         assert_eq!(loaded.colors(), e.colors());
@@ -176,13 +193,15 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn previous_windows_project_round_trip() -> io::Result<()> {
-        let (editor, sizing, arc) = load(Path::new("tests/fixtures/windows-0.1.0.biser"))?;
-        assert_eq!(editor.points().len(), 373);
-        assert_eq!(editor.colors().len(), 312);
-        let bytes = Project::capture(&editor, &sizing, arc).encode()?;
-        let (loaded, _, _) = serde_json::from_slice::<Project>(&bytes)?.open()?;
-        assert_eq!(loaded.colors(), editor.colors());
+    fn reject_other_formats_without_touching_file() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("draft.biser");
+        for version in [1, 2, 4] {
+            let bytes = format!(r#"{{"version":{version}}}"#);
+            write_atomic(&path, bytes.as_bytes())?;
+            assert!(load(&path).is_err_and(|e| e.kind() == io::ErrorKind::Unsupported));
+            assert_eq!(std::fs::read_to_string(&path)?, bytes);
+        }
         Ok(())
     }
     #[test]
@@ -215,7 +234,7 @@ mod tests {
     fn invalid_projects_are_rejected() {
         let project = || Project::capture(&Editor::demo(), &Sizing::default(), false);
         let mut p = project();
-        p.version = 3;
+        p.version = 4;
         assert!(p.open().is_err());
         let mut p = project();
         p.beads.push(((0, 3), 1));
@@ -224,7 +243,7 @@ mod tests {
         p.beads.push(((-1, 2), 3));
         assert!(p.open().is_err());
         let mut p = project();
-        p.beads = vec![((0, 3), 8)];
+        p.beads = vec![((0, 3), 24)];
         assert!(p.open().is_err());
         let mut p = project();
         p.sizing.mesh.x = 0;

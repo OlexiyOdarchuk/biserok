@@ -1,8 +1,15 @@
 use super::Tool;
 use eframe::egui::*;
 
+pub(super) fn swatches(editor: &crate::editor::Editor) -> [Color32; 24] {
+    editor.palette().0.each_ref().map(|s| {
+        let [r, g, b] = s.rgb;
+        Color32::from_rgb(r, g, b)
+    })
+}
+#[cfg(test)]
 pub(super) static COLORS: std::sync::LazyLock<[Color32; 24]> = std::sync::LazyLock::new(|| {
-    crate::project::PALETTE.map(|[r, g, b]| Color32::from_rgb(r, g, b))
+    crate::palette::PALETTE.map(|[r, g, b]| Color32::from_rgb(r, g, b))
 });
 pub const WINE: Color32 = Color32::from_rgb(150, 52, 81);
 pub const DARK: Color32 = Color32::from_rgb(103, 23, 50);
@@ -89,6 +96,24 @@ pub fn tool(ui: &mut Ui, tool: Tool, selected: bool, label: &str) -> Response {
         ));
     };
     match tool {
+        Tool::Line => {
+            line(&[(-7., 7.), (7., -7.)]);
+            for n in [-7., 7.] {
+                p.circle_filled(center + vec2(n, -n), 2.6, color);
+            }
+        }
+        Tool::Fill => {
+            line(&[
+                (-10., 1.),
+                (-1., -8.),
+                (7., 0.),
+                (-2., 9.),
+                (-10., 1.),
+                (6., 1.),
+            ]);
+            line(&[(-5., -10.), (0., -2.)]);
+            p.circle_filled(center + vec2(8., 7.), 2.4, color);
+        }
         Tool::Draw => {
             line(&[
                 (-9., 9.),

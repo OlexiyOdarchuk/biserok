@@ -138,16 +138,31 @@ impl Studio {
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.menu_button(
-                        bold(&format!("Палітра · {}", COLORS.len()), 14.),
+                        bold(&format!("Палітра · {}", self.editor.palette().0.len()), 14.),
                         |ui| {
                             ui.label("Оберіть колір");
                             palette_grid(ui, self);
+                            if ui
+                                .add_enabled(
+                                    !self.editor.previewing(),
+                                    Button::new("Редагувати колір…"),
+                                )
+                                .clicked()
+                            {
+                                self.edit_color(self.color);
+                                ui.close();
+                            }
                         },
                     );
                     let slots =
                         (((ui.available_width() - 240.) / 40.).floor() as usize).clamp(1, 8);
                     let first = self.color / slots * slots;
-                    for (i, c) in COLORS.iter().enumerate().skip(first).take(slots) {
+                    for (i, c) in swatches(&self.editor)
+                        .iter()
+                        .enumerate()
+                        .skip(first)
+                        .take(slots)
+                    {
                         let (rect, response) =
                             ui.allocate_exact_size(Vec2::splat(32.), Sense::click());
                         let response = response.on_hover_text(format!(
@@ -173,14 +188,25 @@ impl Studio {
                         if self.color == i || response.hovered() {
                             p.circle_stroke(rect.center(), 16., Stroke::new(2., WINE));
                         }
+                        if response.secondary_clicked() && !self.editor.previewing() {
+                            self.edit_color(i);
+                        }
                         if response.clicked() {
                             self.color = i;
-                            if self.tool != Tool::Strand {
+                            if !matches!(self.tool, Tool::Strand | Tool::Line | Tool::Fill) {
                                 self.tool = Tool::Draw;
                             } else {
                                 self.trim = false;
                             }
                         }
+                    }
+                    if ui.available_width() > 365.
+                        && ui
+                            .add_enabled(!self.editor.previewing(), Button::new("Змінити колір"))
+                            .on_hover_text("RGB, HEX, артикул та заміна · права кнопка на кольорі")
+                            .clicked()
+                    {
+                        self.edit_color(self.color);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("Підігнати").clicked() {
@@ -201,40 +227,57 @@ impl Studio {
                 .exact_size(96.)
                 .frame(Frame::NONE.fill(Color32::WHITE).inner_margin(8))
                 .show(ui, |ui| {
-                    ui.add_space(8.);
-                    for (tool, label) in [
-                        (Tool::Draw, "Олівець"),
-                        (Tool::Erase, "Гумка"),
-                        (Tool::Pick, "Піпетка"),
-                        (Tool::Select, "Виділити"),
-                        (Tool::Strand, "Низка"),
-                        (Tool::Pan, "Рука"),
-                    ] {
-                        if tool == Tool::Strand && !matches!(self.editor.grid(), Grid::Tiers(..)) {
-                            continue;
+                    ScrollArea::vertical().show(ui, |ui| {
+                        ui.add_space(8.);
+                        for (tool, label) in [
+                            (Tool::Draw, "Олівець"),
+                            (Tool::Line, "Лінія"),
+                            (Tool::Fill, "Заливка"),
+                            (Tool::Erase, "Гумка"),
+                            (Tool::Pick, "Піпетка"),
+                            (Tool::Select, "Виділити"),
+                            (Tool::Strand, "Низка"),
+                            (Tool::Pan, "Рука"),
+                        ] {
+                            if matches!(tool, Tool::Line | Tool::Fill)
+                                && matches!(self.editor.grid(), Grid::Tiers(..))
+                            {
+                                continue;
+                            }
+                            if tool == Tool::Strand
+                                && !matches!(self.editor.grid(), Grid::Tiers(..))
+                            {
+                                continue;
+                            }
+                            if theme::tool(ui, tool, self.tool == tool, label).clicked() {
+                                self.tool = tool;
+                            }
                         }
-                        if theme::tool(ui, tool, self.tool == tool, label).clicked() {
-                            self.tool = tool;
-                        }
-                    }
-                    ui.separator();
-                    ui.toggle_value(&mut self.editor.mirror, RichText::new("Дзеркало").size(12.))
+                        ui.separator();
+                        ui.toggle_value(
+                            &mut self.editor.mirror,
+                            RichText::new("Дзеркало").size(12.),
+                        )
                         .on_hover_text(
                             "Малюйте з одного боку осі — олівець і гумка повторять штрих з іншого.",
                         );
-                    if ui
-                        .toggle_value(&mut self.editor.assist, RichText::new("Підказки").size(12.))
-                        .on_hover_text("Продовження візерунка та симетрія")
-                        .changed()
-                    {
-                        self.editor.refresh();
-                    }
+                        if ui
+                            .toggle_value(
+                                &mut self.editor.assist,
+                                RichText::new("Підказки").size(12.),
+                            )
+                            .on_hover_text("Продовження візерунка та симетрія")
+                            .changed()
+                        {
+                            self.editor.refresh();
+                        }
+                    });
                 });
             Panel::right("sidebar")
                 .exact_size(282.)
                 .frame(Frame::NONE.fill(Color32::WHITE).inner_margin(14))
                 .show(ui, |ui| {
-                    ScrollArea::vertical().show(ui, |ui| self.settings(ui));
+                    self.settings(ui);
                 });
         }
     }
@@ -245,7 +288,7 @@ fn palette_grid(ui: &mut Ui, studio: &mut Studio) {
         .num_columns(4)
         .spacing([6., 6.])
         .show(ui, |ui| {
-            for (i, &c) in COLORS.iter().enumerate() {
+            for (i, &c) in swatches(&studio.editor).iter().enumerate() {
                 let text = char::from(b'A' + i as u8).to_string();
                 let ink = if c.intensity() > 0.55 {
                     Color32::BLACK
@@ -264,7 +307,7 @@ fn palette_grid(ui: &mut Ui, studio: &mut Studio) {
                     .clicked()
                 {
                     studio.color = i;
-                    if studio.tool != Tool::Strand {
+                    if !matches!(studio.tool, Tool::Strand | Tool::Line | Tool::Fill) {
                         studio.tool = Tool::Draw;
                     } else {
                         studio.trim = false;

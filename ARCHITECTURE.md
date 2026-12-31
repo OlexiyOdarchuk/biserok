@@ -96,10 +96,10 @@ transient. Only the accepted changes enter history as one stroke.
 
 `layout.rs` maps the same lattice to a plane or circular sector for both
 drawing and picking. Curvature is illustrative. An appended tier preserves
-the old lattice as a prefix. Loom growth keeps the top-left origin and accepts only nondecreasing dimensions.
+the old lattice as a prefix. Rectangular resizing keeps the top-left origin. Crop requires its own explicit action.
 A single command history interleaves color deltas with grid replacements.
 Undo and redo swap the stored values with the active ones. A new edit clears
-the redo stack. A no-op stroke leaves it intact. Compatible documents retain version 1.
+the redo stack. A no-op stroke leaves it intact.
 
 `app/recent.rs` persists up to eight unique paths in recent.json beside the
 recovery file. Only the window owning the recovery lock writes the list.
@@ -118,24 +118,29 @@ exist and may only replace its own source or an identical color.
 Only the current window retains the structured motif. System copy writes
 a plain text table. Pasting places a preview before committing. The editor
 checks source and destination again, then submits all changed points as
-one stroke independent of mirror drawing. Project format v1 is unchanged.
+one stroke independent of mirror drawing.
 
-## 0.2.0 editor and local data
+## 0.2.1 editor and local data
 
-Version 1 remains the default for original grids with palette indices 0–7.
-Version 2 permits indices 0–23, a free rectangular lattice, top tier turn
-positions and variable bottom strands stored as (column, length) pairs.
-The lattice hides unused positions in the editor. Strands are relative to
-the bottom of their column. Extension remaps their ink to the new edge.
-Shape and paint changes share a single undo step. Pending grid edits have
-their own history, invalidated on a new committed revision.
+The only accepted format is version 3. Read the version header before decoding
+the payload, including the required palette of 24 RGB colors with optional
+article codes up to 32 characters. Use draft-v3.biser for recovery. The
+one-time 0.2.0 greeting and its asset are absent from this build.
 
-The direct image dependency enables PNG, JPEG and WebP decoding for the
-floating reference window and animated WebP playback. Photo decoding runs
-on a worker with file and pixel limits. Only a scaled preview reaches egui.
-Neither source paths nor image bytes are part of project serialization.
-The welcome screen claims a per-profile marker with create_new only in
-0.2.0 and streams frames until completion or dismissal.
+Strands are relative to the bottom of their column. Extension remaps their
+ink to the new edge. Shape and paint changes share a single undo step.
+Pending grid edits have their own history, invalidated on a new committed
+revision. Palette edits swap a single swatch. Replacing a color uses the same
+atomic fragment operation as a motif.
+
+The image dependency decodes local PNG, JPEG and WebP photos on a worker
+with file and pixel limits. The UI stores a scaled preview and normalized
+offsets for optional tracing. Photos are excluded from serialization and
+exports. png.rs renders the layout on transparent pixels with a 4096 pixel
+side limit. materials.rs shares a histogram with PDF output. A shopping
+reserve applies per color and never changes the project or the PDF counts.
+brush.rs provides integer lines and iterative four-connected fills on
+rectangular grids. Both commit through the regular stroke history.
 
 Diagnostics keep up to 200 recent events in memory and periodically compact
 the local log. Record static event labels, error categories and panic source

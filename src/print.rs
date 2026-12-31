@@ -3,7 +3,6 @@ use crate::{
     editor::Editor,
     layout::Layout,
     pattern::{Grid, Point},
-    project::PALETTE,
 };
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str};
 use std::{
@@ -34,16 +33,6 @@ fn tiles(grid: &Grid, points: &BTreeSet<Point>) -> Sheets {
     }
     sheets
 }
-fn legend(editor: &Editor) -> [usize; 24] {
-    let mut counts = [0; 24];
-    for &color in editor.colors().values() {
-        if let Some(n) = counts.get_mut(color) {
-            *n += 1;
-        }
-    }
-    counts
-}
-
 // Outline the Ukrainian headings so they print without installed fonts.
 struct Outline<'a>(&'a mut Content, f32, f32);
 impl OutlineBuilder for Outline<'_> {
@@ -95,10 +84,10 @@ fn label(c: &mut Content, x: f32, y: f32, size: f32, text: &str) {
         .show(Str(text.as_bytes()))
         .end_text();
 }
-fn bead(c: &mut Content, x: f32, y: f32, color: Option<usize>) {
+fn bead(e: &Editor, c: &mut Content, x: f32, y: f32, color: Option<usize>) {
     let rgb = color
-        .and_then(|i| PALETTE.get(i))
-        .copied()
+        .and_then(|i| e.palette().0.get(i))
+        .map(|s| s.rgb)
         .unwrap_or([255; 3]);
     let [r, g, b] = rgb.map(|v| f32::from(v) / 255.);
     let edge = if color.is_some() { 0.18 } else { 0.7 };
@@ -179,17 +168,18 @@ fn overview(c: &mut Content, e: &Editor) {
     for &p in e.points() {
         let (x, y) = layout.place(p);
         if !matches!(e.grid(), Grid::Free(..)) || e.colors().contains_key(&p) {
-            bead(c, x * 18., -y * 18., e.colors().get(&p).copied());
+            bead(e, c, x * 18., -y * 18., e.colors().get(&p).copied());
         }
     }
     c.restore_state();
 }
 
-fn draw_key(c: &mut Content, counts: [usize; 24], options: &Options) {
-    for (j, ([r, g, b], count)) in PALETTE.into_iter().zip(counts).enumerate() {
+fn draw_key(e: &Editor, font: &Face<'_>, c: &mut Content, counts: [usize; 24], options: &Options) {
+    for (j, (swatch, count)) in e.palette().0.iter().zip(counts).enumerate() {
+        let [r, g, b] = swatch.rgb;
         let x = 35. + (j % 6) as f32 * 130.;
         let y = 76. - (j / 6) as f32 * 16.;
-        bead(c, x, y, Some(j));
+        bead(e, c, x, y, Some(j));
         c.set_fill_rgb(0.1, 0.1, 0.1);
         let weight = if options.grams_per_thousand > 0. {
             format!(
@@ -199,13 +189,30 @@ fn draw_key(c: &mut Content, counts: [usize; 24], options: &Options) {
         } else {
             String::new()
         };
+        let text = format!("#{r:02X}{g:02X}{b:02X}    x {count}{weight}");
+        let size = (110. / (text.len() as f32 * 0.56)).min(8.);
         label(
             c,
             x + 9.,
-            y - 3.,
-            8.,
-            &format!("#{r:02X}{g:02X}{b:02X}    x {count}{weight}"),
+            if swatch.code.is_empty() {
+                y - 3.
+            } else {
+                y + 0.5
+            },
+            size,
+            &text,
         );
+        if !swatch.code.is_empty() {
+            let units: f32 = swatch
+                .code
+                .chars()
+                .filter_map(|ch| font.glyph_index(ch))
+                .filter_map(|g| font.glyph_hor_advance(g))
+                .map(f32::from)
+                .sum();
+            let size = (110. * f32::from(font.units_per_em()) / units.max(1.)).min(6.5);
+            heading(c, font, x + 9., y - 6.5, size, &swatch.code);
+        }
     }
 }
 fn add_page(pdf: &mut Pdf, i: i32, c: Content) {
@@ -223,7 +230,7 @@ pub fn render(e: &Editor, options: &Options) -> io::Result<Vec<u8>> {
         .map_err(|_| io::Error::other("Недоступний шрифт"))?;
     let sheets = tiles(e.grid(), e.points());
     let n = sheets.len() as i32;
-    let counts = legend(e);
+    let counts = crate::materials::counts(e);
     let mut pdf = Pdf::new();
     let pages = Ref::new(2);
     let page_id = |i: i32| Ref::new(4 + i * 2);
@@ -262,7 +269,7 @@ pub fn render(e: &Editor, options: &Options) -> io::Result<Vec<u8>> {
             );
             for &(p, x, y) in points {
                 if !matches!(e.grid(), Grid::Free(..)) || e.colors().contains_key(&p) {
-                    bead(&mut c, x, y, e.colors().get(&p).copied());
+                    bead(e, &mut c, x, y, e.colors().get(&p).copied());
                 }
             }
         }
@@ -277,7 +284,7 @@ pub fn render(e: &Editor, options: &Options) -> io::Result<Vec<u8>> {
                 e.colors().len()
             ),
         );
-        draw_key(&mut c, counts, options);
+        draw_key(e, &font, &mut c, counts, options);
         add_page(&mut pdf, i, c);
     }
     for (j, chunk) in lines.chunks(25).enumerate() {
@@ -302,7 +309,7 @@ pub fn render(e: &Editor, options: &Options) -> io::Result<Vec<u8>> {
             10.,
             &format!("Запис рядів   /   {}", j + 1),
         );
-        draw_key(&mut c, counts, options);
+        draw_key(e, &font, &mut c, counts, options);
         add_page(&mut pdf, first + n + j as i32, c);
     }
     Ok(pdf.finish())
@@ -338,9 +345,25 @@ mod tests {
         }
     }
     #[test]
+    fn pdf_uses_material_reference_and_custom_rgb() -> io::Result<()> {
+        let mut e = Editor::demo();
+        let mut s = crate::palette::Swatch {
+            rgb: [17, 34, 51],
+            code: String::new(),
+        };
+        e.set_swatch(0, s.clone());
+        let first = render(&e, &Options::default())?;
+        assert!(first.windows(7).any(|b| b == b"#112233"));
+        s.code = "Б-101".into();
+        e.set_swatch(0, s);
+        let second = render(&e, &Options::default())?;
+        assert!(second.len() > first.len());
+        Ok(())
+    }
+    #[test]
     fn demo_pdf_has_legend_and_correct_count() -> Result<(), Box<dyn std::error::Error>> {
         let e = Editor::demo();
-        let counts = legend(&e);
+        let counts = crate::materials::counts(&e);
         assert_eq!(counts.iter().sum::<usize>(), 230);
         let bytes = render(
             &e,

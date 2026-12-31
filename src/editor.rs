@@ -63,8 +63,10 @@ impl Editor {
         points: BTreeSet<Point>,
         colors: BTreeMap<Point, usize>,
         strands: Strands,
+        palette: crate::palette::Palette,
     ) -> Self {
         let mut ink = Ink::default();
+        ink.palette = palette;
         ink.colors = colors;
         ink.strands = strands;
         Self {
@@ -165,6 +167,32 @@ impl Editor {
     pub fn strands(&self) -> &Strands {
         &self.ink.strands
     }
+    pub fn palette(&self) -> &crate::palette::Palette {
+        &self.ink.palette
+    }
+    pub fn set_swatch(&mut self, i: usize, swatch: crate::palette::Swatch) -> bool {
+        if self.previewing() || !self.ink.set_swatch(i, swatch) {
+            return false;
+        }
+        self.revision += 1;
+        true
+    }
+    pub fn replace_color(&mut self, from: usize, to: usize) -> bool {
+        if from == to || self.palette().0.get(to).is_none() {
+            return false;
+        }
+        let remove: BTreeMap<_, _> = self
+            .colors()
+            .iter()
+            .filter(|&(_, c)| *c == from)
+            .map(|(&p, &c)| (p, c))
+            .collect();
+        if remove.is_empty() {
+            return false;
+        }
+        let insert = remove.keys().map(|&p| (p, to)).collect();
+        self.apply_fragment(&crate::motif::Fragment { remove, insert })
+    }
     pub fn clear_colors(&mut self) {
         let painted: Vec<_> = self.colors().keys().copied().collect();
         if painted.is_empty() || self.previewing() {
@@ -225,8 +253,25 @@ impl Editor {
         self.revision += 1;
         self.clear_suggestions();
     }
+    pub fn crop_loss(&self) -> Option<usize> {
+        let ((w, h), (x, y)) = match (&self.grid, &self.draft) {
+            (Grid::Loom(w, h), Grid::Loom(x, y)) | (Grid::Free(w, h), Grid::Free(x, y)) => {
+                ((*w, *h), (*x, *y))
+            }
+            _ => return None,
+        };
+        if !(1..=300).contains(&x) || !(1..=300).contains(&y) || (x >= w && y >= h) {
+            return None;
+        }
+        Some(
+            self.colors()
+                .keys()
+                .filter(|&&(i, j)| i >= x || j >= y)
+                .count(),
+        )
+    }
     pub fn extension_preview(&self) -> Option<Drawing> {
-        if !self.can_extend() {
+        if !self.can_extend() && self.crop_loss().is_none() {
             return None;
         }
         let mut points = self.draft.points();
@@ -243,6 +288,7 @@ impl Editor {
                 }
             }
         }
+        colors.retain(|p, _| points.contains(p));
         Some((points, colors))
     }
     pub fn can_extend(&self) -> bool {
@@ -263,9 +309,12 @@ impl Editor {
     }
 
     pub fn extend(&mut self) -> bool {
-        if !self.can_extend() {
-            return false;
-        }
+        self.can_extend() && self.resize()
+    }
+    pub fn crop(&mut self) -> bool {
+        self.crop_loss().is_some() && self.resize()
+    }
+    fn resize(&mut self) -> bool {
         let Some((points, colors)) = self.extension_preview() else {
             return false;
         };
@@ -499,6 +548,30 @@ mod extension_tests {
         assert_eq!(e.points(), &initial);
         assert_eq!(e.colors(), &before);
         assert!(!e.previewing());
+    }
+    #[test]
+    fn crop_preserves_intersection_and_undo_recovers_removed_beads() {
+        for (from, to) in [
+            (Grid::Loom(3, 2), Grid::Loom(2, 4)),
+            (Grid::Free(3, 2), Grid::Free(2, 4)),
+        ] {
+            let mut e = Editor::demo();
+            e.draft = from.clone();
+            e.create();
+            e.stroke([(0, 1), (2, 0), (2, 1)], Some(3), None);
+            e.finish_stroke();
+            e.draft = to.clone();
+            assert_eq!(e.crop_loss(), Some(2));
+            assert!(!e.extend());
+            assert_eq!(e.colors().len(), 3);
+            assert!(e.crop());
+            assert_eq!(e.colors(), &BTreeMap::from([((0, 1), 3)]));
+            assert_eq!(e.points().len(), 8);
+            e.undo();
+            assert!(e.grid() == &from && e.colors().len() == 3);
+            e.redo();
+            assert!(e.grid() == &to && e.colors().len() == 1);
+        }
     }
     #[test]
     fn replacing_a_tier_is_not_a_safe_extension() {

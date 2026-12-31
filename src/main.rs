@@ -1,12 +1,16 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod app;
+mod brush;
 mod completion;
 mod diagnostics;
 mod editor;
 mod layout;
+mod materials;
 mod motif;
+mod palette;
 mod pattern;
+mod png;
 mod print;
 mod project;
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]

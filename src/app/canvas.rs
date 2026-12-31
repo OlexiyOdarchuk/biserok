@@ -1,8 +1,5 @@
 use super::Studio;
-use super::{
-    Tool,
-    theme::{COLORS, WINE},
-};
+use super::{Tool, theme::WINE};
 use crate::layout::Layout;
 use crate::pattern::Grid;
 use crate::pattern::Point;
@@ -25,6 +22,7 @@ impl Studio {
         self.zoom = next;
     }
     pub(super) fn canvas(&mut self, ui: &mut Ui) {
+        let palette = super::theme::swatches(&self.editor);
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let rect = response.rect;
         let moving = self.tool == Tool::Pan || ui.input(|i| i.key_down(Key::Space));
@@ -70,12 +68,15 @@ impl Studio {
         let layout = Layout::drawing(grid, self.curved, points);
         let (w, h) = layout.size();
         let size = vec2(w, h);
-        let extension = self.editor.can_extend();
+        let crop = self.editor.crop_loss().is_some();
+        let extension = self.editor.can_extend() || crop;
         if preview {
             painter.text(
                 rect.left_top() + vec2(10., 6.),
                 Align2::LEFT_TOP,
-                if extension {
+                if crop {
+                    "Перегляд · Обрізання сітки"
+                } else if extension {
                     "Перегляд · Розширте сітку без втрати кольорів"
                 } else {
                     "Перегляд · Створіть сітку для малювання"
@@ -89,6 +90,10 @@ impl Studio {
             .min(40.)
             * self.zoom;
         let origin = rect.center() + self.pan - size * step / 2.;
+        self.photo.underlay(
+            &painter,
+            Rect::from_center_size(rect.center() + self.pan, (size + Vec2::splat(1.)) * step),
+        );
         let radius = step
             * if matches!(grid, Grid::Tiers(..)) {
                 0.48
@@ -157,7 +162,7 @@ impl Studio {
                     match self.tool {
                         Tool::Draw | Tool::Erase => hits.push(point),
                         Tool::Pick => picked = self.editor.colors().get(&point).copied(),
-                        Tool::Pan | Tool::Strand | Tool::Select => {}
+                        Tool::Line | Tool::Fill | Tool::Pan | Tool::Strand | Tool::Select => {}
                     }
                 }
             }
@@ -166,7 +171,7 @@ impl Studio {
                 .hints()
                 .first()
                 .and_then(|h| h.colors.get(&point))
-                .and_then(|&i| COLORS.get(i));
+                .and_then(|&i| palette.get(i));
             if let Some(c) = ghost {
                 painter.circle(
                     pos,
@@ -188,7 +193,7 @@ impl Studio {
             let color = if preview && !extension {
                 Some(Color32::from_rgb(211, 170, 167))
             } else {
-                colors.get(&point).and_then(|&i| COLORS.get(i)).copied()
+                colors.get(&point).and_then(|&i| palette.get(i)).copied()
             };
             painter.circle(
                 pos,
@@ -208,6 +213,49 @@ impl Studio {
                 );
             }
         }
+        if !preview
+            && !moving
+            && matches!(self.tool, Tool::Line | Tool::Fill)
+            && let Some(pos) = response.hover_pos()
+            && step > 0.
+        {
+            let delta = (pos - origin) / step;
+            let p = (
+                delta.x.round() as i32,
+                (delta.y
+                    / if matches!(grid, Grid::Loom(..)) {
+                        0.82
+                    } else {
+                        1.
+                    })
+                .round() as i32,
+            );
+            if points.contains(&p) {
+                if self.tool == Tool::Line {
+                    let path = crate::brush::line(self.line_start.unwrap_or(p), p);
+                    if let Some(color) = palette.get(self.color) {
+                        for &q in &path {
+                            let (x, y) = layout.place(q);
+                            painter.circle_filled(
+                                origin + vec2(x, y) * step,
+                                radius,
+                                color.gamma_multiply(0.7),
+                            );
+                        }
+                    }
+                    if response.clicked() {
+                        if self.line_start.take().is_some() {
+                            hits = path;
+                        } else {
+                            self.line_start = Some(p);
+                        }
+                        ui.ctx().request_repaint();
+                    }
+                } else if response.clicked() {
+                    hits = crate::brush::region(&self.editor, p);
+                }
+            }
+        }
         if let Some(p) = strand {
             if self.trim {
                 self.editor.remove_strand(p);
@@ -220,7 +268,7 @@ impl Studio {
             self.selection_canvas(&response, &painter, &layout, origin, step, radius);
         }
         if !hits.is_empty() {
-            let color = (self.tool == Tool::Draw).then_some(self.color);
+            let color = (self.tool != Tool::Erase).then_some(self.color);
             self.editor.stroke(hits, color, nearest_point);
             ui.ctx().request_repaint();
         }

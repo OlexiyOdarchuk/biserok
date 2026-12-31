@@ -1,7 +1,4 @@
-use super::{
-    Studio, Tool,
-    theme::{COLORS, WINE},
-};
+use super::{Studio, Tool, theme::WINE};
 use crate::{
     layout::Layout,
     motif::{Conflict, Motif},
@@ -240,7 +237,7 @@ impl Studio {
             match plan {
                 Ok(edit) => {
                     for (&p, &i) in &edit.insert {
-                        if let Some(color) = COLORS.get(i) {
+                        if let Some(color) = super::theme::swatches(&self.editor).get(i) {
                             painter.circle(
                                 screen(p),
                                 radius,
@@ -338,7 +335,11 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|shape| match &shape.shape {
-                Shape::Circle(c) if c.fill == COLORS[4] && c.radius > 10. && c.center.y < 580. => {
+                Shape::Circle(c)
+                    if c.fill == crate::app::theme::COLORS[4]
+                        && c.radius > 10.
+                        && c.center.y < 580. =>
+                {
                     Some(c.center)
                 }
                 _ => None,

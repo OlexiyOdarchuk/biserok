@@ -1,4 +1,5 @@
 use super::Studio;
+use crate::pattern::Grid;
 use crate::project::{self, Project, Sizing};
 use eframe::egui::{Key, Modifiers, Ui, ViewportCommand};
 use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult};
@@ -80,6 +81,7 @@ impl Studio {
         self.construction = Default::default();
         self.tool = super::Tool::Draw;
         self.editor = editor;
+        self.line_start = None;
         crate::diagnostics::record(if path.is_some() {
             "Відкрито проєкт"
         } else {
@@ -115,7 +117,7 @@ impl Studio {
                 )));
             }
         }
-        let path = folder.join("draft.biser");
+        let path = folder.join("draft-v3.biser");
         if path.try_exists()? {
             let data = project::load(&path)?;
             if MessageDialog::new()
@@ -210,19 +212,20 @@ impl Studio {
             _ => false,
         }
     }
-    pub(super) fn new_grid(&mut self) {
+    pub(super) fn new_grid(&mut self, preset: Option<Grid>) {
         if self.confirm_leave() {
             self.clear_draft();
-            if !self.editor.previewing() {
-                self.editor.draft = match self.editor.grid() {
-                    crate::pattern::Grid::Tiers(..) => crate::pattern::Grid::uniform(9, 5, 4),
-                    crate::pattern::Grid::Free(..) => crate::pattern::Grid::Free(48, 32),
-                    crate::pattern::Grid::Loom(..) => crate::pattern::Grid::Loom(48, 18),
-                };
+            if let Some(grid) = preset {
+                self.editor.draft = grid;
                 self.curved = false;
                 self.sizing = Sizing::default();
             }
             self.editor.create();
+            self.fit();
+            self.materials = false;
+            self.color = 0;
+            self.line_start = None;
+            self.last = None;
             crate::diagnostics::record("Нова сітка");
             self.construction = Default::default();
             self.selection.cancel();
@@ -327,6 +330,18 @@ impl Studio {
     }
     pub(super) fn file_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("Файл", |ui| {
+            ui.menu_button("Нова схема", |ui| {
+                for (label, grid) in [
+                    ("Силянка · 5 ярусів", Grid::uniform(9, 5, 4)),
+                    ("Гердан · 48 × 18", Grid::Loom(48, 18)),
+                    ("Вільне полотно · 48 × 32", Grid::Free(48, 32)),
+                ] {
+                    if ui.button(label).clicked() {
+                        ui.close();
+                        self.new_grid(Some(grid));
+                    }
+                }
+            });
             if ui.button("Фото для змальовування…").clicked() {
                 ui.close();
                 self.photo.open = true;
@@ -374,6 +389,15 @@ impl Studio {
                 self.save(true);
             }
             ui.separator();
+            if ui.button("Експорт у PNG…").clicked() {
+                ui.close();
+                if let Some(path) = choose("png")
+                    && let Err(e) = crate::png::render(&self.editor, self.curved)
+                        .and_then(|b| project::write_atomic(&path, &b))
+                {
+                    error(e);
+                }
+            }
             if ui.button("Експорт у PDF…    Ctrl+P").clicked() {
                 ui.close();
                 self.files.print_open = true;
@@ -386,7 +410,7 @@ impl Studio {
         if self.files.print_open {
             self.print_dialog(ui);
         }
-        let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
+        let key = |m, k| self.palette_edit.is_none() && ui.input_mut(|i| i.consume_key(m, k));
         if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
             self.save(true);
         } else if key(Modifiers::COMMAND, Key::S) {
@@ -439,7 +463,7 @@ mod tests {
     fn recovery_tracks_edits_and_never_overwrites_original() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("original.biser");
-        let draft = dir.path().join("draft.biser");
+        let draft = dir.path().join("draft-v3.biser");
         let mut app = Studio::new();
         app.files.draft = Some(draft.clone());
         app.store(path.clone())?;
@@ -455,7 +479,7 @@ mod tests {
         assert!(other.dirty());
         assert!(other.files.print.title.is_empty() && other.files.print.author.is_empty());
         assert_eq!(app.editor.colors(), other.editor.colors());
-        assert!(app.store(dir.path().join("DRAFT.biser")).is_err());
+        assert!(app.store(dir.path().join("DRAFT-V3.biser")).is_err());
         app.store(path)?;
         assert!(!app.dirty() && !draft.exists());
         app.curved = true;

@@ -54,6 +54,7 @@ pub(super) struct Photo {
     zoom: f32,
     opacity: f32,
     pos: Vec2,
+    pinned: bool,
 }
 impl Default for Photo {
     fn default() -> Self {
@@ -64,6 +65,7 @@ impl Default for Photo {
             zoom: 1.,
             opacity: 1.,
             pos: Vec2::ZERO,
+            pinned: false,
         }
     }
 }
@@ -82,6 +84,18 @@ impl Photo {
         match spawn {
             Ok(_) => self.pending = Some(rx),
             Err(e) => super::files::error(e),
+        }
+    }
+    pub(super) fn underlay(&self, painter: &Painter, area: Rect) {
+        if self.pinned
+            && let Some(texture) = &self.texture
+        {
+            painter.image(
+                texture.id(),
+                fitted(area, texture.resolution_vec2(), self.zoom, self.pos),
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE.gamma_multiply(self.opacity),
+            );
         }
     }
     fn reset(&mut self) {
@@ -151,6 +165,8 @@ impl Photo {
                     "Перетягніть фото у вікно. Коліщатко змінює масштаб, миша пересуває фото.",
                 );
                 if self.texture.is_some() {
+                    ui.checkbox(&mut self.pinned,"Підкласти під схему");
+                    if self.pinned{ui.small("Перемістіть фото тут і закрийте вікно. Підкладка залишиться на полотні.");}
                     ui.add(Slider::new(&mut self.opacity, 0.1..=1.).text("Непрозорість"));
                 }
                 let (response, painter) =
@@ -158,21 +174,21 @@ impl Photo {
                 let area = response.rect;
                 if let Some(t) = &self.texture {
                     if response.dragged() {
-                        self.pos += response.drag_delta();
+                        self.pos += response.drag_delta()/area.size();
                     }
                     if let Some(p) = response.hover_pos() {
                         let scale = (self.zoom
                             * (ui.input(|i| i.smooth_scroll_delta.y) * 0.005).exp())
                         .clamp(0.25, 12.);
-                        let anchor = p - area.center();
+                        let anchor = (p - area.center())/area.size();
                         self.pos = anchor + (self.pos - anchor) * (scale / self.zoom);
                         self.zoom = scale;
                     }
                     let sz = t.resolution_vec2();
-                    let scale = (area.width() / sz.x).min(area.height() / sz.y) * self.zoom;
+
                     painter.image(
                         t.id(),
-                        Rect::from_center_size(area.center() + self.pos, sz * scale),
+                        fitted(area,sz,self.zoom,self.pos),
                         Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                         Color32::WHITE.gamma_multiply(self.opacity),
                     );
@@ -203,5 +219,24 @@ mod tests {
         assert!(validate_size(25000, 25000).is_err());
         assert!(validate_size(0, 10).is_err());
         Ok(())
+    }
+}
+
+fn fitted(area: Rect, image: Vec2, zoom: f32, offset: Vec2) -> Rect {
+    let scale = (area.width() / image.x).min(area.height() / image.y) * zoom;
+    Rect::from_center_size(area.center() + offset * area.size(), image * scale)
+}
+#[cfg(test)]
+mod placement {
+    use super::*;
+    #[test]
+    fn photo_tracks_canvas_scale_and_center() {
+        let image = vec2(800., 400.);
+        for scale in [1., 3.] {
+            let area = Rect::from_center_size(pos2(120., 180.), vec2(200., 300.) * scale);
+            let photo = fitted(area, image, 1.5, vec2(0.1, -0.2));
+            assert_eq!(photo.size(), vec2(300., 150.) * scale);
+            assert_eq!(photo.center(), area.center() + vec2(20., -60.) * scale);
+        }
     }
 }

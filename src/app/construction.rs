@@ -1,5 +1,5 @@
 use super::Studio;
-use super::theme::{COLORS, LINE, MUTED, WINE, bold};
+use super::theme::{MUTED, WINE, bold};
 use crate::pattern::{Grid, Tier};
 use eframe::egui::{self, *};
 #[derive(Default)]
@@ -69,28 +69,26 @@ impl Studio {
         });
         ui.separator();
         if self.materials {
-            for (i, c) in COLORS.iter().enumerate() {
-                let n = self.editor.colors().values().filter(|&&v| v == i).count();
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(19.), Sense::hover());
-                    ui.painter()
-                        .circle(rect.center(), 8., *c, Stroke::new(1., LINE));
-                    ui.monospace(format!(
-                        "{}  #{:02X}{:02X}{:02X}",
-                        char::from(b'A' + i as u8),
-                        c.r(),
-                        c.g(),
-                        c.b()
-                    ));
-                    ui.label(format!("{n} шт."));
-                });
-            }
-            ui.label(format!(
-                "Порожніх місць   {}",
-                self.editor.points().len() - self.editor.colors().len()
-            ));
+            self.material_panel(ui);
             return;
         }
+        let controls_height = if self.editor.previewing() { 128. } else { 64. };
+        let height = (ui.available_height() - controls_height).max(60.);
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), height),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ScrollArea::vertical()
+                    .id_salt("construction")
+                    .max_height(height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.parameters(ui));
+            },
+        );
+        ui.separator();
+        self.construction_actions(ui);
+    }
+    fn parameters(&mut self, ui: &mut Ui) {
         let mut draft = self.editor.draft.clone();
         let mut curved = self.curved;
         ui.add_space(4.);
@@ -248,11 +246,6 @@ impl Studio {
         self.change_construction(draft, curved);
         self.construction.dragging =
             (changed || self.construction.dragging) && ui.input(|i| i.pointer.primary_down());
-        if self.editor.previewing() && ui.button("Повернутися до малюнка").clicked()
-        {
-            self.editor.cancel_preview();
-            self.construction = History::default();
-        }
         if !self.editor.previewing() {
             if matches!(self.editor.grid(), Grid::Tiers(..)) {
                 ui.horizontal(|ui| {
@@ -274,31 +267,54 @@ impl Studio {
                 self.editor.clear_colors();
             }
         }
+        ui.small("Колесо — масштаб. Пробіл і перетягування — рух схеми.");
+    }
+    fn construction_actions(&mut self, ui: &mut Ui) {
+        if !self.editor.previewing() {
+            let n = self.editor.colors().len();
+            let total = self.editor.points().len();
+            ui.horizontal(|ui| {
+                ui.label(bold(&format!("{n} із {total}"), 14.));
+                ui.small(format!("Вільно {}", total - n));
+            });
+            ui.add(
+                ProgressBar::new(n as f32 / total.max(1) as f32)
+                    .fill(WINE)
+                    .desired_height(6.),
+            );
+            return;
+        }
+        if ui.button("Повернутися до малюнка").clicked() {
+            self.editor.cancel_preview();
+            self.construction = History::default();
+            self.fit();
+            return;
+        }
         let extend = self.editor.can_extend();
-        let action = if extend {
+        let crop = self.editor.crop_loss();
+        let action = if crop.is_some() {
+            "Обрізати сітку"
+        } else if extend {
             "Додати до малюнка"
         } else {
-            if self.editor.previewing() {
-                "Створити за параметрами"
-            } else if matches!(self.editor.grid(), Grid::Tiers(..)) {
-                "Нова силянка · 5 ярусів"
-            } else {
-                if matches!(self.editor.grid(), Grid::Free(..)) {
-                    "Нове полотно · 48 × 32"
-                } else {
-                    "Новий гердан · 48 × 18"
-                }
-            }
+            "Створити за параметрами"
         };
-        ui.label(
-            RichText::new(if extend {
-                "Наявні кольори збережуться"
-            } else {
-                "Нова сітка очистить малюнок"
-            })
-            .size(12.)
-            .color(MUTED),
-        );
+        if let Some(lost) = crop {
+            ui.colored_label(
+                WINE,
+                format!("Буде видалено {lost} зафарбованих бісерин. Ctrl+Z поверне їх."),
+            );
+        } else {
+            ui.label(
+                RichText::new(if extend {
+                    "Наявні кольори збережуться"
+                } else {
+                    "Нова сітка очистить малюнок"
+                })
+                .size(12.)
+                .color(MUTED),
+            );
+        }
         if ui
             .add_sized(
                 [ui.available_width(), 36.],
@@ -308,23 +324,15 @@ impl Studio {
             )
             .clicked()
         {
-            if extend {
-                if self.editor.extend() {
+            if extend || crop.is_some() {
+                if self.editor.extend() || self.editor.crop() {
                     self.construction = History::default();
-                    crate::diagnostics::record("Розширено конструкцію");
+                    crate::diagnostics::record("Змінено розмір конструкції");
                 }
             } else {
-                self.new_grid();
+                self.new_grid(None);
             }
             self.fit();
         }
-        ui.separator();
-
-        ui.strong(format!(
-            "Зафарбовано {} із {}",
-            self.editor.colors().len(),
-            self.editor.points().len()
-        ));
-        ui.small("Колесо — масштаб. Пробіл і перетягування — рух схеми.");
     }
 }

@@ -2,6 +2,8 @@
 mod canvas;
 mod construction;
 mod files;
+mod materials;
+mod palette;
 mod photo;
 mod recent;
 mod release;
@@ -9,7 +11,6 @@ mod selection;
 mod sizing;
 mod theme;
 mod toolbar;
-mod welcome;
 use crate::editor::Editor;
 use crate::project::Sizing;
 use eframe::egui::*;
@@ -21,6 +22,8 @@ pub(crate) use theme::setup;
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tool {
+    Line,
+    Fill,
     Draw,
     Erase,
     Pick,
@@ -34,8 +37,8 @@ pub(crate) struct Studio {
     files: files::Files,
     logo: Option<TextureHandle>,
     photo: photo::Photo,
+    palette_edit: Option<palette::Draft>,
     log_open: bool,
-    intro: Option<welcome::Welcome>,
     status: ReleaseState,
     sizing: Sizing,
     preview: Option<canvas::Preview>,
@@ -50,7 +53,11 @@ pub(crate) struct Studio {
     pan: Vec2,
     panels: bool,
     materials: bool,
+    reserve: u8,
+    show_unused: bool,
+    copied_until: Option<f64>,
     last: Option<Pos2>,
+    line_start: Option<crate::pattern::Point>,
 }
 impl Studio {
     fn new() -> Self {
@@ -61,9 +68,9 @@ impl Studio {
                 ..Default::default()
             },
             logo: None,
+            palette_edit: None,
             photo: Default::default(),
             log_open: false,
-            intro: None,
             status: ReleaseState::Manual,
             sizing: Sizing::default(),
             preview: None,
@@ -78,14 +85,17 @@ impl Studio {
             pan: Vec2::ZERO,
             panels: true,
             materials: false,
+            reserve: 0,
+            show_unused: false,
+            copied_until: None,
             last: None,
+            line_start: None,
         }
     }
 
     pub(crate) fn with_window(logo: TextureHandle, worker: Option<UpdateWorker>) -> Self {
         let mut studio = Self {
             logo: Some(logo),
-            intro: welcome::Welcome::start(),
             status: worker.map_or(ReleaseState::Manual, ReleaseState::Checking),
             ..Self::new()
         };
@@ -95,13 +105,7 @@ impl Studio {
         studio
     }
     fn show(&mut self, ui: &mut Ui) {
-        if let Some(intro) = &mut self.intro {
-            if intro.show(ui) {
-                return;
-            }
-            self.intro = None;
-            ui.ctx().request_repaint();
-        }
+        self.color_dialog(ui.ctx());
         self.status.poll();
         self.photo.show(ui.ctx());
         if self.log_open {
@@ -142,7 +146,10 @@ impl Studio {
             self.selection.cancel();
             self.selection.revision = self.editor.revision;
         }
-        if !ui.ctx().egui_wants_keyboard_input() && !self.files.print_open {
+        if !ui.ctx().egui_wants_keyboard_input()
+            && !self.files.print_open
+            && self.palette_edit.is_none()
+        {
             self.selection_keys(ui);
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab)) {
                 ui.memory_mut(|memory| memory.move_focus(FocusDirection::None));
@@ -154,6 +161,7 @@ impl Studio {
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 self.editor.dismiss();
+                self.line_start = None;
                 self.selection.cancel();
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Space)) {
@@ -170,11 +178,31 @@ impl Studio {
             }
         }
         self.panels(ui);
+        if matches!(self.tool, Tool::Line | Tool::Fill)
+            && matches!(self.editor.grid(), crate::pattern::Grid::Tiers(..))
+        {
+            self.tool = Tool::Draw;
+        }
+        if self.tool != Tool::Line
+            || self.editor.previewing()
+            || self.selection.revision != self.editor.revision
+        {
+            self.line_start = None;
+        }
         CentralPanel::default()
             .frame(Frame::NONE.fill(PAPER))
             .show(ui, |ui| {
                 if self.editor.previewing() {
                     self.editor.dismiss();
+                } else if matches!(self.tool, Tool::Line | Tool::Fill) {
+                    self.editor.dismiss();
+                    ui.small(if self.tool == Tool::Fill {
+                        "Клацніть ділянку для заливки · сусідні клітинки одного кольору"
+                    } else if self.line_start.is_some() {
+                        "Виберіть кінець лінії · Esc скасовує"
+                    } else {
+                        "Клацніть початок лінії, потім її кінець"
+                    });
                 } else if self.tool == Tool::Strand {
                     self.editor.dismiss();
                     ui.horizontal_wrapped(|ui| {
@@ -240,6 +268,91 @@ mod tests {
         assert!(s.editor.revision > 0);
         s.redo();
         assert!(s.editor.draft == initial);
+    }
+    #[test]
+    fn right_click_opens_color_editor_and_escape_dismisses_it() -> Result<(), &'static str> {
+        let mut studio = Studio::new();
+        let ctx = Context::default();
+        theme::setup(&ctx);
+        let frame = |studio: &mut Studio, events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1140., 720.))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| studio.show(ui));
+            out.textures_delta.clear();
+            out
+        };
+        let out = frame(&mut studio, vec![]);
+        let pos = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Circle(c) if c.fill == COLORS[3] && c.center.y > 650. => Some(c.center),
+                _ => None,
+            })
+            .ok_or("quick palette")?;
+        for pressed in [true, false] {
+            frame(
+                &mut studio,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Secondary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(studio.palette_edit.is_some());
+        for _ in 0..3 {
+            frame(&mut studio, vec![]);
+        }
+        assert!(studio.palette_edit.is_some());
+        frame(
+            &mut studio,
+            vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(studio.palette_edit.is_none());
+        Ok(())
+    }
+    #[test]
+    fn apply_and_cancel_remain_visible_with_twelve_tiers() {
+        let mut s = Studio::new();
+        s.editor.draft = Grid::uniform(9, 12, 4);
+        let ctx = Context::default();
+        theme::setup(&ctx);
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(860., 500.))),
+                    ..Default::default()
+                },
+                |ui| s.show(ui),
+            );
+            out.textures_delta.clear();
+        }
+        let mut out = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(860., 500.))),
+                ..Default::default()
+            },
+            |ui| s.show(ui),
+        );
+        out.textures_delta.clear();
+        for title in ["Додати до малюнка", "Повернутися до малюнка"]
+        {
+            assert!(out.shapes.iter().any(|s|matches!(&s.shape,Shape::Text(t) if t.galley.text()==title && s.clip_rect.contains(t.pos) && t.pos.y<415.)), "{title}");
+        }
     }
     #[test]
     fn laptop_layout_renders_beads_and_accepts_a_click() {
