@@ -48,6 +48,19 @@ impl Motif {
     fn transform(&mut self, f: impl Fn(Point) -> Point) {
         self.offsets = self.offsets.iter().map(|(&p, &c)| (f(p), c)).collect();
     }
+    pub fn toggled(&self, e: &Editor, points: impl IntoIterator<Item = Point>) -> Option<Self> {
+        let mut keys: std::collections::BTreeSet<_> = self.source.keys().copied().collect();
+        for p in points {
+            if !keys.remove(&p) {
+                keys.insert(p);
+            }
+        }
+        Self::capture(e, keys)
+    }
+    pub fn flip_vertical(&mut self) {
+        self.transform(|(x, y)| (x, -y));
+        self.normalize();
+    }
     pub fn reflect(&mut self) {
         self.transform(|(x, y)| (-x, y));
         self.normalize();
@@ -157,6 +170,22 @@ mod tests {
         e.stroke([(1, 0)], Some(3), None);
         e.finish_stroke();
         e
+    }
+    #[test]
+    fn extend_toggle_and_flip_selection() -> Result<(), Conflict> {
+        let mut e = loom();
+        e.stroke([(0, 1)], Some(4), None);
+        let mut m = Motif::capture(&e, [(0, 0), (1, 0)]).ok_or(Conflict::Changed)?;
+        m = m
+            .toggled(&e, [(1, 0), (0, 1), (5, 3)])
+            .ok_or(Conflict::Changed)?;
+        assert_eq!(m.source().len(), 2);
+        m.flip_vertical();
+        let edit = m.place(&e, (4, 0), false, 1)?;
+        assert_eq!(edit.insert.get(&(4, 0)), Some(&4));
+        assert_eq!(edit.insert.get(&(4, 1)), Some(&1));
+        assert!(m.toggled(&e, [(0, 0), (0, 1)]).is_none());
+        Ok(())
     }
     #[test]
     fn down_uses_actual_rows_and_keeps_the_whole_command_atomic() -> Result<(), Conflict> {

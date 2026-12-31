@@ -1,5 +1,6 @@
 use super::{Studio, Tool, theme::WINE};
 use crate::{
+    editor::Editor,
     layout::Layout,
     motif::{Conflict, Motif},
     pattern::{Grid, Point},
@@ -11,13 +12,14 @@ pub(super) struct Selection {
     selected: Option<Motif>,
     clipboard: Option<Motif>,
     placement: Option<Placement>,
-    start: Option<Pos2>,
+    start: Option<(Pos2, bool)>,
     pub(super) revision: u64,
 }
 struct Placement {
     motif: Motif,
     moving: bool,
     copies: u16,
+    stamp: bool,
     grab: Option<Point>,
 }
 impl Placement {
@@ -30,6 +32,7 @@ impl Placement {
             motif,
             moving: true,
             copies: 1,
+            stamp: false,
             grab,
         }
     }
@@ -44,11 +47,31 @@ impl Selection {
         self.placement = None;
         self.start = None;
     }
+    fn commit(&mut self, editor: &mut Editor, edit: &crate::motif::Fragment) {
+        editor.apply_fragment(edit);
+        if self
+            .placement
+            .as_ref()
+            .is_some_and(|p| p.stamp && !p.moving)
+        {
+            self.selected = None;
+            self.revision = editor.revision;
+        } else {
+            self.cancel();
+        }
+    }
+    fn select(&mut self, editor: &Editor, points: impl IntoIterator<Item = Point>, toggle: bool) {
+        self.selected = match &self.selected {
+            Some(m) if toggle => m.toggled(editor, points),
+            _ => Motif::capture(editor, points),
+        };
+    }
     fn stage(&mut self, motif: Motif, moving: bool) {
         self.placement = Some(Placement {
             motif,
             moving,
             copies: 1,
+            stamp: false,
             grab: None,
         });
         self.start = None;
@@ -80,13 +103,27 @@ impl Studio {
         if self.editor.previewing() || self.files.print_open {
             return;
         }
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
+            self.choose_tool(Tool::Select);
+            self.selection.cancel();
+            self.selection.selected =
+                Motif::capture(&self.editor, self.editor.colors().keys().copied());
+            self.selection.revision = self.editor.revision;
+            return;
+        }
         let event = |f: fn(&Event) -> bool| ui.input(|i| i.events.iter().any(f));
         if event(|e| matches!(e,Event::Paste(s) if s.starts_with("БісерОК\tx\ty")))
             || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::V))
         {
             self.paste_selection();
         }
-        if self.tool != Tool::Select {
+        if self.tool != Tool::Select || self.selection.placement.is_some() {
+            return;
+        }
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::D))
+            && let Some(m) = self.selection.selected.clone()
+        {
+            self.selection.stage(m, false);
             return;
         }
         if event(|e| matches!(e, Event::Copy))
@@ -115,8 +152,15 @@ impl Studio {
                 } else {
                     "Вставити"
                 });
-                if ui.button("Відбити").clicked() {
+                if !p.moving {
+                    ui.checkbox(&mut p.stamp, "Штамп")
+                        .on_hover_text("Вставляти мотив кожним кліком до Esc");
+                }
+                if ui.button("Ліво / право").clicked() {
                     p.motif.reflect();
+                }
+                if ui.button("Верх / низ").clicked() {
+                    p.motif.flip_vertical();
                 }
                 if ui
                     .button(if !matches!(self.editor.grid(), Grid::Tiers(..)) {
@@ -146,13 +190,18 @@ impl Studio {
                     if ui.button("Вирізати").on_hover_text("Ctrl+X").clicked() {
                         self.copy_selection(ui.ctx(), true);
                     }
+                    if ui.button("Дублювати").on_hover_text("Ctrl+D").clicked()
+                        && let Some(m) = self.selection.selected.clone()
+                    {
+                        self.selection.stage(m, false);
+                    }
                     if ui.button("Перенести").clicked()
                         && let Some(m) = self.selection.selected.clone()
                     {
                         self.selection.stage(m, true);
                     }
                 } else {
-                    ui.label("Обведіть бісерини мишею");
+                    ui.small("Обведіть мотив · Shift змінює виділення · Ctrl+A вибирає все");
                 }
                 if self.selection.clipboard.is_some()
                     && ui.button("Вставити").on_hover_text("Ctrl+V").clicked()
@@ -187,6 +236,7 @@ impl Studio {
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, p)| p)
         };
+        let toggle = response.ctx.input(|i| i.modifiers.shift);
         let sel = &mut self.selection;
         if let Some(m) = &sel.selected {
             for &p in m.source().keys() {
@@ -201,13 +251,16 @@ impl Studio {
             && response.drag_started()
             && let Some(start) = response.ctx.input(|i| i.pointer.press_origin())
         {
-            if let Some(m) = &sel.selected
+            if !toggle
+                && let Some(m) = &sel.selected
                 && let Some(grab) = near(start).filter(|p| m.source().contains_key(p))
             {
                 sel.placement = Some(Placement::drag(m.clone(), grab));
             } else {
-                sel.start = Some(start);
-                sel.selected = None;
+                sel.start = Some((start, toggle));
+                if !toggle {
+                    sel.selected = None;
+                }
             }
         }
         let Some(pos) = response
@@ -236,8 +289,9 @@ impl Studio {
             });
             match plan {
                 Ok(edit) => {
+                    let palette = super::theme::swatches(&self.editor);
                     for (&p, &i) in &edit.insert {
-                        if let Some(color) = super::theme::swatches(&self.editor).get(i) {
+                        if let Some(color) = palette.get(i) {
                             painter.circle(
                                 screen(p),
                                 radius,
@@ -247,8 +301,7 @@ impl Studio {
                         }
                     }
                     if commit {
-                        self.editor.apply_fragment(&edit);
-                        sel.cancel();
+                        sel.commit(&mut self.editor, &edit);
                         response.ctx.request_repaint();
                     }
                 }
@@ -271,23 +324,24 @@ impl Studio {
                     }
                 }
             }
-        } else if let Some(start) = sel.start {
+        } else if let Some((start, toggle)) = sel.start {
             let rect = Rect::from_two_pos(start, pos);
             painter.rect_stroke(rect, 0., Stroke::new(1.5, WINE), StrokeKind::Inside);
             if response.drag_stopped() {
-                sel.selected = Motif::capture(
+                sel.select(
                     &self.editor,
                     self.editor
                         .colors()
                         .keys()
                         .copied()
                         .filter(|&p| rect.contains(screen(p))),
+                    toggle,
                 );
                 sel.start = None;
                 response.ctx.request_repaint();
             }
         } else if response.clicked() {
-            sel.selected = Motif::capture(&self.editor, near(pos));
+            sel.select(&self.editor, near(pos), toggle);
         }
     }
 }
@@ -295,6 +349,47 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn select_all_duplicate_stamp_and_escape() -> Result<(), Conflict> {
+        let mut s = Studio::new();
+        s.editor.draft = Grid::Free(6, 2);
+        s.editor.create();
+        s.editor.stroke([(0, 0), (1, 0)], Some(2), None);
+        s.editor.finish_stroke();
+        let ctx = Context::default();
+        crate::app::theme::setup(&ctx);
+        let press = |s: &mut Studio, key, modifiers| {
+            let events = [true, false].map(|pressed| Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed,
+                repeat: false,
+                modifiers,
+            });
+            crate::app::tests::frame(&ctx, s, events.into(), vec![]);
+        };
+        press(&mut s, Key::A, Modifiers::COMMAND);
+        assert!(s.tool == Tool::Select);
+        assert_eq!(
+            s.selection.selected.as_ref().map(|m| m.source().len()),
+            Some(2)
+        );
+        press(&mut s, Key::D, Modifiers::COMMAND);
+        for target in [(2, 0), (4, 0)] {
+            let stage = s.selection.placement.as_mut().ok_or(Conflict::Changed)?;
+            stage.stamp = true;
+            let edit = stage.motif.place(&s.editor, target, false, 1)?;
+            s.selection.commit(&mut s.editor, &edit);
+            crate::app::tests::frame(&ctx, &mut s, vec![], vec![]);
+        }
+        assert_eq!(s.editor.colors().len(), 6);
+        assert!(s.selection.placement.is_some());
+        press(&mut s, Key::Escape, Modifiers::NONE);
+        assert!(s.selection.placement.is_none());
+        s.undo();
+        assert_eq!(s.editor.colors().len(), 4);
+        Ok(())
+    }
     #[test]
     fn drag_from_second_bead_keeps_grab_offset() -> Result<(), Conflict> {
         let mut app = Studio::new();

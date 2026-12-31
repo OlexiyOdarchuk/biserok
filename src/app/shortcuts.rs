@@ -10,7 +10,12 @@ pub(super) const TOOLS: [(Tool, Key, &str, &str); 8] = [
         "Олівець",
         "Малювати. Права кнопка стирає",
     ),
-    (Tool::Line, Key::L, "Лінія", "Клацніть початок і кінець"),
+    (
+        Tool::Line,
+        Key::L,
+        "Лінія",
+        "Лінія або фігура за двома точками",
+    ),
     (
         Tool::Fill,
         Key::G,
@@ -41,7 +46,6 @@ pub(super) const TOOLS: [(Tool, Key, &str, &str); 8] = [
 impl Tool {
     pub(super) fn available(self, grid: &Pattern) -> bool {
         match self {
-            Tool::Line => !matches!(grid, Pattern::Tiers(..)),
             Tool::Strand => matches!(grid, Pattern::Tiers(..)),
             _ => true,
         }
@@ -86,11 +90,14 @@ impl Studio {
                         ("0","Вмістити схему у вікно"),
                         ("M","Віддзеркалення штрихів"),
                         ("F2","Літери палітри на великих бісеринах"),
+                        ("F3","Нумерація та сітка на прямій схемі"),
                         ("F6","Вгору й униз — ряди, вліво й вправо — групи"),
                         ("Ctrl+Пробіл","Показати підказку для орнаменту"),
                         ("Tab","Прийняти підказку або перемкнути панелі"),
                         ("Esc","Закрити або скасувати поточну дію"),
                         ("Ctrl+Z / Ctrl+Y","Скасувати або повернути зміну"),
+                        ("Ctrl+A / Ctrl+D","Виділити все / дублювати мотив"),
+                        ("Shift + миша","Додати або прибрати частину виділення"),
                         ("Ctrl+C / X / V","Копіювати, вирізати або вставити мотив"),
                         ("Ctrl+O / Ctrl+S","Відкрити або зберегти схему"),
                         ("Ctrl+Shift+S","Зберегти копію"),
@@ -116,7 +123,7 @@ impl Studio {
         if self.tool != tool {
             self.selection.cancel();
             self.last = None;
-            self.line_start = None;
+            self.figures.cancel();
         }
         self.tool = tool;
     }
@@ -171,6 +178,7 @@ impl Studio {
             Key::M => self.editor.mirror = !self.editor.mirror,
             Key::Num0 => self.fit(),
             Key::F2 => self.symbols = !self.symbols,
+            Key::F3 => self.rulers = !self.rulers,
             _ => {}
         }
     }
@@ -203,6 +211,10 @@ mod tests {
             );
             out.textures_delta.clear();
         };
+        key(&mut s, Key::F3, Modifiers::NONE);
+        assert!(s.rulers && !s.dirty());
+        key(&mut s, Key::F3, Modifiers::NONE);
+        assert!(!s.rulers);
         key(&mut s, Key::F1, Modifiers::NONE);
         assert!(s.help_open);
         key(&mut s, Key::E, Modifiers::NONE);
@@ -212,13 +224,13 @@ mod tests {
         key(&mut s, Key::E, Modifiers::NONE);
         assert!(s.tool == Tool::Erase);
         key(&mut s, Key::L, Modifiers::NONE);
-        assert!(s.tool == Tool::Erase);
+        assert!(s.tool == Tool::Line);
         key(&mut s, Key::G, Modifiers::COMMAND);
-        assert!(s.tool == Tool::Erase);
+        assert!(s.tool == Tool::Line);
         s.color = 17;
         key(&mut s, Key::Num8, Modifiers::NONE);
         assert_eq!(s.color, 23);
-        assert!(s.tool == Tool::Draw);
+        assert!(s.tool == Tool::Line);
         s.editor.draft = Grid::Free(2, 2);
         s.editor.create();
         key(&mut s, Key::L, Modifiers::NONE);

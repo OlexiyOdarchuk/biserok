@@ -1,10 +1,20 @@
 use super::{
-    Studio, Tool,
+    Studio,
     theme::{self, LINE, WINE},
 };
 use crate::materials::{counts, list, reserved};
 use eframe::egui::*;
 
+fn matches_color(query: &str, label: &str, article: &str) -> bool {
+    let q = query.trim();
+    if q.is_empty() {
+        return true;
+    }
+    if q.len() == 1 && q.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return label.starts_with(&q.to_ascii_uppercase());
+    }
+    label.contains(&q.to_ascii_uppercase()) || article.to_lowercase().contains(&q.to_lowercase())
+}
 impl Studio {
     pub(super) fn material_panel(&mut self, ui: &mut Ui) {
         let amounts = counts(&self.editor);
@@ -36,10 +46,26 @@ impl Studio {
         {
             ui.colored_label(WINE, "Скопійовано");
         }
-        ui.checkbox(&mut self.show_unused, "Показати невикористані");
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.show_unused, "Усі 24");
+            ui.checkbox(&mut self.highlight_color, "Виділити колір")
+                .on_hover_text("Приглушити інші кольори на полотні, поки відкриті матеріали");
+        });
+        ui.horizontal(|ui| {
+            ui.add(
+                TextEdit::singleline(&mut self.material_query)
+                    .hint_text("Артикул, літера або HEX")
+                    .desired_width(198.)
+                    .char_limit(32),
+            );
+            if ui.button("×").on_hover_text("Очистити пошук").clicked() {
+                self.material_query.clear();
+            }
+        });
         ui.separator();
         ui.small("Колір             На схему   Із запасом");
         ScrollArea::vertical().id_salt("materials").show(ui, |ui| {
+            let mut shown = 0;
             for (i, (c, n)) in theme::swatches(&self.editor)
                 .into_iter()
                 .zip(amounts)
@@ -49,18 +75,24 @@ impl Studio {
                     continue;
                 }
                 let letter = char::from(b'A' + i as u8);
+                let code = format!("{letter} #{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
+                let Some(swatch) = self.editor.palette().0.get(i) else {
+                    continue;
+                };
+                if !matches_color(&self.material_query, &code, &swatch.code) {
+                    continue;
+                }
+                shown += 1;
                 ui.horizontal(|ui| {
                     let (rect, response) = ui.allocate_exact_size(Vec2::splat(22.), Sense::click());
                     ui.painter()
                         .circle(rect.center(), 9., c, Stroke::new(1., LINE));
-                    let code = format!("{letter} #{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
                     let select = ui.selectable_label(
                         self.color == i,
                         RichText::new(code).monospace().size(12.),
                     );
                     if select.clicked() || response.clicked() {
-                        self.color = i;
-                        self.tool = Tool::Draw;
+                        self.choose_color(i);
                     }
                     ui.add_sized([35., 20.], Label::new(n.to_string()));
                     ui.add_sized(
@@ -81,9 +113,24 @@ impl Studio {
                     ui.small(&s.code);
                 }
             }
-            if used == 0 && !self.show_unused {
+            if shown == 0 && !self.material_query.trim().is_empty() {
+                ui.small("Збігів немає. Спробуйте «Усі 24».");
+            } else if used == 0 && !self.show_unused {
                 ui.label("Зафарбуйте першу бісерину, щоб побачити витрати.");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn filter_matches_article_letter_and_hex_without_changing_counts() {
+        for query in ["", "B", "  b ", "#DE3F35", "de3f", "Черв", "321"] {
+            assert!(matches_color(query, "B #DE3F35", "червоний 321"));
+        }
+        assert!(!matches_color("зел", "B #DE3F35", "червоний 321"));
+        assert!(!matches_color("D", "B #DE3F35", "червоний 321"));
     }
 }

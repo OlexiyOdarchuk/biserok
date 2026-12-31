@@ -1,3 +1,4 @@
+mod rulers;
 use super::Studio;
 use super::{Tool, theme::WINE};
 use crate::editor::resize::Action;
@@ -166,7 +167,9 @@ impl Studio {
                 WINE,
             );
         }
-        let step = ((rect.width() - 32.) / (size.x + 1.5))
+        let axes = self.rulers && matches!(layout, Layout::Flat { .. });
+        let margin = if axes { 50. } else { 32. };
+        let step = ((rect.width() - margin) / (size.x + 1.5))
             .min((rect.height() - 32.) / (size.y + 1.5))
             .min(40.)
             * self.zoom;
@@ -195,6 +198,9 @@ impl Studio {
                 &painter,
                 Rect::from_center_size(rect.center() + self.pan, (size + Vec2::splat(1.)) * step),
             );
+        }
+        if axes && step > 0. {
+            rulers::draw(&painter, grid, &layout, origin, step);
         }
         let radius = step
             * if matches!(grid, Grid::Tiers(..)) {
@@ -227,8 +233,12 @@ impl Studio {
                 Stroke::new(1., WINE.gamma_multiply(0.6)),
             );
         }
+        let highlight = self.panels
+            && self.tab == super::inspect::Tab::Materials
+            && self.highlight_color
+            && !preview;
         let mut strand = None;
-        let mut fill = None;
+        let mut target = None;
         let mut hits = Vec::new();
         let mut nearest_point = None;
         let mut picked = None;
@@ -281,17 +291,16 @@ impl Studio {
                 }
                 continue;
             }
-            if self.tool == Tool::Fill
+            if matches!(self.tool, Tool::Fill | Tool::Line)
                 && matches!(grid, Grid::Tiers(..))
                 && !moving
                 && !preview
-                && response.clicked()
                 && let Some(p) = response.hover_pos()
             {
                 let distance = p.distance_sq(pos);
                 if distance < nearest && distance <= radius * radius {
                     nearest = distance;
-                    fill = Some(point);
+                    target = Some(point);
                 }
             }
             if self.tool == Tool::Strand
@@ -335,6 +344,10 @@ impl Studio {
                     }
                 }
             }
+            if highlight {
+                bead.inspect(index == Some(self.color), free);
+                continue;
+            }
             let ghost = self
                 .editor
                 .hints()
@@ -367,9 +380,6 @@ impl Studio {
         if reading {
             return;
         }
-        if let Some(p) = fill {
-            hits = crate::brush::region(&self.editor, p);
-        }
         if !preview
             && !moving
             && !matches!(grid, Grid::Tiers(..))
@@ -389,29 +399,44 @@ impl Studio {
                 .round() as i32,
             );
             if points.contains(&p) {
-                if self.tool == Tool::Line {
-                    let path = crate::brush::line(self.line_start.unwrap_or(p), p);
-                    if let Some(color) = palette.get(self.color) {
-                        for &q in &path {
-                            let (x, y) = layout.place(q);
-                            painter.circle_filled(
-                                origin + vec2(x, y) * step,
-                                radius,
-                                color.gamma_multiply(0.7),
-                            );
+                target = Some(p);
+            }
+        }
+        if self.tool == Tool::Line
+            && let Some(start) = self.figures.anchor()
+        {
+            let (x, y) = layout.place(start);
+            painter.circle_stroke(
+                origin + vec2(x, y) * step,
+                radius + 2.,
+                Stroke::new(2., WINE),
+            );
+        }
+        if let Some(p) = target {
+            if self.tool == Tool::Line {
+                let path = self.figures.preview(&self.editor, p);
+                if let Some(color) = palette.get(self.color) {
+                    let paint = |q| {
+                        let (x, y) = layout.place(q);
+                        painter.circle_filled(
+                            origin + vec2(x, y) * step,
+                            radius,
+                            color.gamma_multiply(0.7),
+                        );
+                    };
+                    for &q in path {
+                        paint(q);
+                        if let Some(other) = self.editor.counterpart(q) {
+                            paint(other);
                         }
                     }
-                    if response.clicked() {
-                        if self.line_start.take().is_some() {
-                            hits = path;
-                        } else {
-                            self.line_start = Some(p);
-                        }
-                        ui.ctx().request_repaint();
-                    }
-                } else if response.clicked() {
-                    hits = crate::brush::region(&self.editor, p);
                 }
+                if response.clicked() {
+                    hits = self.figures.click(&self.editor, p);
+                    ui.ctx().request_repaint();
+                }
+            } else if response.clicked() {
+                hits = crate::brush::region(&self.editor, p);
             }
         }
         if let Some(p) = strand {

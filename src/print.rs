@@ -84,6 +84,59 @@ fn label(c: &mut Content, x: f32, y: f32, size: f32, text: &str) {
         .show(Str(text.as_bytes()))
         .end_text();
 }
+// Coordinates are already split into sheets. Keep numbering relative to the document.
+fn rulers(c: &mut Content, grid: &Grid, points: &[(Point, f32, f32)]) {
+    let mut rows = BTreeMap::new();
+    let mut columns = BTreeMap::new();
+    let mesh = matches!(grid, Grid::Tiers(..));
+    for &((x, y), px, py) in points {
+        rows.insert(y + 1, py);
+        if !mesh {
+            columns.insert(x + 1, px);
+        }
+    }
+    c.set_fill_rgb(0.38, 0.29, 0.32);
+    for (&number, &y) in &rows {
+        label(c, 17., y - 2.5, 7., &number.to_string());
+    }
+    let (Some((&first, &left)), Some((_, &right)), Some((_, &top)), Some((_, &bottom))) = (
+        columns.first_key_value(),
+        columns.last_key_value(),
+        rows.first_key_value(),
+        rows.last_key_value(),
+    ) else {
+        return;
+    };
+    let dy = if matches!(grid, Grid::Loom(..)) {
+        18. * 0.82
+    } else {
+        18.
+    };
+    c.set_stroke_rgb(0.78, 0.74, 0.75).set_line_width(0.5);
+    for (&number, &x) in &columns {
+        if number % 5 == 0 || (number == first && number % 5 != 4) {
+            label(
+                c,
+                x - 2. * number.to_string().len() as f32,
+                top + 8.,
+                7.,
+                &number.to_string(),
+            );
+        }
+        if number % 5 == 0 && x < right {
+            c.move_to(x + 9., top + dy / 2.)
+                .line_to(x + 9., bottom - dy / 2.)
+                .stroke();
+        }
+    }
+    for (number, y) in rows {
+        if number % 5 == 0 && y > bottom {
+            c.move_to(left - 9., y - dy / 2.)
+                .line_to(right + 9., y - dy / 2.)
+                .stroke();
+        }
+    }
+}
 fn bead(e: &Editor, c: &mut Content, x: f32, y: f32, color: Option<usize>) {
     let rgb = color
         .and_then(|i| e.palette().0.get(i))
@@ -120,6 +173,7 @@ pub struct Options {
     pub author: String,
     pub cover: bool,
     pub rows: bool,
+    pub rulers: bool,
     pub grams_per_thousand: f32,
 }
 
@@ -261,6 +315,9 @@ pub fn render(e: &Editor, options: &Options) -> io::Result<Vec<u8>> {
                     col + 1
                 ),
             );
+            if options.rulers {
+                rulers(&mut c, e.grid(), points);
+            }
             for &(p, x, y) in points {
                 if !matches!(e.grid(), Grid::Free(..)) || e.colors().contains_key(&p) {
                     bead(e, &mut c, x, y, e.colors().get(&p).copied());
@@ -311,6 +368,26 @@ pub fn render(e: &Editor, options: &Options) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn numbered_tiles_keep_global_indices_on_page_breaks() -> io::Result<()> {
+        let mut e = Editor::demo();
+        e.draft = Grid::Free(49, 33);
+        e.create();
+        let bytes = render(
+            &e,
+            &Options {
+                rulers: true,
+                ..Options::default()
+            },
+        )?;
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("(33) Tj"));
+        assert!(text.contains("(45) Tj"));
+        assert!(!text.contains("(50) Tj"));
+        let plain = render(&e, &Options::default())?;
+        assert!(!String::from_utf8_lossy(&plain).contains("(33) Tj"));
+        Ok(())
+    }
     #[test]
     fn loom_runs_keep_empty_cells_and_restart_each_row() {
         let mut e = Editor::demo();

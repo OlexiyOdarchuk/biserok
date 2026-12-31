@@ -1,6 +1,7 @@
 //! Desktop view and input routing. Editing commands live in editor.
 mod canvas;
 mod construction;
+mod figures;
 mod files;
 mod guide;
 mod inspect;
@@ -59,13 +60,16 @@ pub(crate) struct Studio {
     pan: Vec2,
     panels: bool,
     symbols: bool,
+    rulers: bool,
     tab: inspect::Tab,
     report: Option<inspect::Report>,
     reserve: u8,
     show_unused: bool,
+    material_query: String,
+    highlight_color: bool,
     copied_until: Option<f64>,
     last: Option<Pos2>,
-    line_start: Option<crate::pattern::Point>,
+    figures: figures::Figures,
 }
 impl Studio {
     fn new() -> Self {
@@ -96,13 +100,16 @@ impl Studio {
             pan: Vec2::ZERO,
             panels: true,
             symbols: false,
+            rulers: false,
             tab: Default::default(),
             report: None,
             reserve: 0,
             show_unused: false,
+            material_query: String::new(),
+            highlight_color: false,
             copied_until: None,
             last: None,
-            line_start: None,
+            figures: Default::default(),
         }
     }
 
@@ -227,7 +234,7 @@ impl Studio {
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 self.editor.dismiss();
-                self.line_start = None;
+                self.figures.cancel();
                 if self.tab == inspect::Tab::Links {
                     self.tab = Default::default();
                 }
@@ -250,15 +257,11 @@ impl Studio {
         if self.tab != inspect::Tab::Links {
             self.report = None;
         }
-        if self.tool == Tool::Line && matches!(self.editor.grid(), crate::pattern::Grid::Tiers(..))
-        {
-            self.tool = Tool::Draw;
-        }
         if self.tool != Tool::Line
             || self.editor.previewing()
             || self.selection.revision != self.editor.revision
         {
-            self.line_start = None;
+            self.figures.cancel();
         }
         CentralPanel::default()
             .frame(Frame::NONE.fill(PAPER))
@@ -268,19 +271,16 @@ impl Studio {
                 } else if self.tab == inspect::Tab::Links {
                     self.editor.dismiss();
                     ui.small("Огляд зв’язків · виберіть дві бісерини · Esc повертає до схеми");
-                } else if matches!(self.tool, Tool::Line | Tool::Fill) {
+                } else if self.tool == Tool::Line {
+                    self.editor.dismiss();
+                    self.figures.bar(ui, &self.editor);
+                } else if self.tool == Tool::Fill {
                     self.editor.dismiss();
                     ui.small(
-                        if self.tool == Tool::Fill
-                            && matches!(self.editor.grid(), crate::pattern::Grid::Tiers(..))
-                        {
+                        if matches!(self.editor.grid(), crate::pattern::Grid::Tiers(..)) {
                             "Заливка за кольором уздовж ромбів, перемичок і низок"
-                        } else if self.tool == Tool::Fill {
-                            "Клацніть ділянку для заливки · сусідні клітинки одного кольору"
-                        } else if self.line_start.is_some() {
-                            "Виберіть кінець лінії · Esc скасовує"
                         } else {
-                            "Клацніть початок лінії, потім її кінець"
+                            "Клацніть ділянку для заливки · сусідні клітинки одного кольору"
                         },
                     );
                 } else if self.tool == Tool::Strand {

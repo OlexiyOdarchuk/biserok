@@ -81,7 +81,7 @@ impl Studio {
                 .clicked()
             {
                 self.selection.cancel();
-                self.line_start = None;
+                self.figures.cancel();
                 self.fit();
             }
         });

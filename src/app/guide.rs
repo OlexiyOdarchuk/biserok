@@ -20,7 +20,7 @@ impl Studio {
         }
         self.editor.finish_stroke();
         self.selection.cancel();
-        self.line_start = None;
+        self.figures.cancel();
         self.last = None;
         let guide = &mut self.guide;
         guide.saved_view = (self.zoom, self.pan);

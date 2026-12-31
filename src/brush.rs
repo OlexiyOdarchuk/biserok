@@ -2,6 +2,60 @@
 use crate::{editor::Editor, pattern::Point};
 use std::collections::BTreeSet;
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum Figure {
+    #[default]
+    Line,
+    Rectangle,
+    Oval,
+    Diamond,
+}
+
+impl Figure {
+    // Both corners lie in the validated 300 by 300 rectangular grid.
+    pub fn cells(self, a: Point, b: Point, solid: bool) -> Vec<Point> {
+        if self == Self::Line {
+            return line(a, b);
+        }
+        let (left, right) = (a.0.min(b.0), a.0.max(b.0));
+        let (top, bottom) = (a.1.min(b.1), a.1.max(b.1));
+        let w = i64::from(right - left + 1);
+        let h = i64::from(bottom - top + 1);
+        let inside = |x: i32, y: i32| {
+            if x < left || x > right || y < top || y > bottom {
+                return false;
+            }
+            // Twice the distance from the center avoids rounding half cells.
+            let dx = i64::from((2 * x - left - right).abs());
+            let dy = i64::from((2 * y - top - bottom).abs());
+            match self {
+                Self::Oval => (dx * h).pow(2) + (dy * w).pow(2) <= (w * h).pow(2),
+                Self::Diamond => {
+                    let rx = (w - 1) / 2;
+                    let ry = (h - 1) / 2;
+                    dx / 2 * ry + dy / 2 * rx <= rx * ry
+                }
+                _ => true,
+            }
+        };
+        let mut result = Vec::new();
+        for y in top..=bottom {
+            for x in left..=right {
+                if inside(x, y)
+                    && (solid
+                        || !inside(x - 1, y)
+                        || !inside(x + 1, y)
+                        || !inside(x, y - 1)
+                        || !inside(x, y + 1))
+                {
+                    result.push((x, y));
+                }
+            }
+        }
+        result
+    }
+}
+
 pub fn line(a: Point, b: Point) -> Vec<Point> {
     if a > b {
         let mut points = line(b, a);
@@ -34,6 +88,30 @@ pub fn region(editor: &Editor, start: Point) -> Vec<Point> {
 mod tests {
     use super::*;
     use crate::pattern::Grid;
+    #[test]
+    fn figures_include_both_corners_and_have_no_duplicate_cells() {
+        for kind in [Figure::Rectangle, Figure::Diamond, Figure::Oval] {
+            for solid in [true, false] {
+                assert_eq!(kind.cells((4, 5), (4, 5), solid), [(4, 5)]);
+                assert_eq!(kind.cells((0, 1), (0, 3), solid), [(0, 1), (0, 2), (0, 3)]);
+                let pts = kind.cells((2, 1), (5, 6), solid);
+                assert_eq!(pts, kind.cells((5, 6), (2, 1), solid));
+                let set: BTreeSet<_> = pts.iter().copied().collect();
+                assert_eq!(pts.len(), set.len());
+                assert!(pts.iter().all(|&(x, y)| set.contains(&(7 - x, 7 - y))));
+            }
+        }
+        assert_eq!(Figure::Rectangle.cells((0, 0), (4, 4), false).len(), 16);
+        assert_eq!(Figure::Rectangle.cells((0, 0), (4, 4), true).len(), 25);
+        assert_eq!(Figure::Diamond.cells((0, 0), (4, 4), false).len(), 8);
+        assert_eq!(Figure::Diamond.cells((0, 0), (4, 4), true).len(), 13);
+        assert_eq!(Figure::Oval.cells((0, 0), (4, 4), true).len(), 21);
+        assert_eq!(Figure::Oval.cells((0, 0), (4, 4), false).len(), 12);
+        assert_eq!(
+            Figure::Rectangle.cells((0, 0), (299, 299), true).len(),
+            90000
+        );
+    }
     #[test]
     fn mesh_fill_follows_diamond_edges_turns_and_manual_strands() {
         use crate::pattern::{HALF, Tier};

@@ -180,3 +180,15 @@ uses the same normalized transform as the underlay. It samples bead
 centers, finds nearby palette colors with weighted RGB distance and stages
 only empty positions. A bounded PNG raster preview precedes a single
 undoable fragment. The source remains local and is never serialized.
+
+Two-click figures cache the hovered path until the target or options change.
+A revision change cancels the anchor. Rectangular shapes use integer cell
+centers and four-neighbor boundaries. Mesh lines use graph edges including
+unpainted points. Connection inspection still requires painted paths.
+Both use the same breadth-first traversal with different membership tests.
+
+Canvas rulers use logical coordinates before applying the display scale.
+The independent PDF option labels document rows across tile boundaries.
+Neither setting belongs to the project. Color exchange uses one fragment
+computed from the original color map. Stamp placement preserves the staged
+motif only after its own edits. Each click commits one history entry.

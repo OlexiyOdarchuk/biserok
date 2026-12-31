@@ -147,7 +147,7 @@ impl Studio {
             }
             if d.from_photo{if ui.button("Скасувати").clicked(){ui.close();} return;}
             ui.separator();
-            ui.label("Замінити всі бісерини цього кольору на");
+            ui.label("Оберіть другий колір для заміни або обміну");
             Grid::new("target-color").num_columns(8).show(ui, |ui| {
                 for (i, c) in swatches(&self.editor).into_iter().enumerate() {
                     let ink = if c.intensity() > 0.55 {
@@ -178,6 +178,14 @@ impl Studio {
                     .clicked()
                 {
                     self.editor.replace_color(d.index, d.target);
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(d.target != d.index && count > 0, Button::new("Обміняти"))
+                    .on_hover_text("Поміняти два кольори на схемі місцями, зберігши артикули")
+                    .clicked()
+                {
+                    self.editor.swap_colors(d.index,d.target);
                     ui.close();
                 }
                 if ui.button("Закрити").clicked() {

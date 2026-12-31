@@ -48,9 +48,16 @@ impl Connections {
         }
     }
     pub fn path(&self, e: &Editor, start: Point, end: Point) -> Option<Vec<Point>> {
+        self.route(start, end, |p| e.colors().contains_key(&p))
+    }
+    pub fn draw_path(&self, e: &Editor, start: Point, end: Point) -> Option<Vec<Point>> {
+        self.route(start, end, |p| e.points().contains(&p))
+    }
+    fn route(&self, start: Point, end: Point, valid: impl Fn(Point) -> bool) -> Option<Vec<Point>> {
         use std::collections::{VecDeque, btree_map::Entry};
-        e.colors().get(&start)?;
-        e.colors().get(&end)?;
+        if !valid(start) || !valid(end) {
+            return None;
+        }
         let mut pending = VecDeque::from([start]);
         let mut previous = BTreeMap::from([(start, start)]);
         while let Some(p) = pending.pop_front() {
@@ -65,7 +72,7 @@ impl Connections {
                 return Some(result);
             }
             self.neighbors(p, |q| {
-                if e.colors().contains_key(&q)
+                if valid(q)
                     && let Entry::Vacant(entry) = previous.entry(q)
                 {
                     entry.insert(p);
@@ -93,6 +100,24 @@ pub fn groups(editor: &Editor) -> Vec<BTreeSet<Point>> {
 mod tests {
     use super::*;
     use crate::pattern::HALF;
+    #[test]
+    fn drawing_can_follow_unpainted_edges_and_strands_without_changing_inspection() {
+        let mut e = Editor::demo();
+        e.draft = Grid::uniform(1, 1, 3);
+        e.create();
+        e.add_strand((HALF, 4), 2, 3);
+        let graph = Connections::new(&e);
+        let a = (0, 2);
+        let b = (HALF, 6);
+        let path = vec![a, (HALF / 2, 3), (HALF, 4), (HALF, 5), b];
+        assert_eq!(graph.draw_path(&e, a, b), Some(path.clone()));
+        assert_eq!(
+            graph.draw_path(&e, b, a),
+            Some(path.into_iter().rev().collect())
+        );
+        assert_eq!(graph.draw_path(&e, a, (0, 0)), None);
+        assert_eq!(graph.path(&e, a, b), None);
+    }
     #[test]
     fn shortest_route_never_crosses_an_unpainted_gap() {
         let mut e = Editor::demo();

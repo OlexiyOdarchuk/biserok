@@ -74,9 +74,9 @@ impl Studio {
         });
     }
     fn tool_panel(&mut self, ui: &mut Ui) {
-        let compact = ui.available_height() < 520.;
+        let compact = ui.available_height() < 570.;
         if compact {
-            ui.spacing_mut().item_spacing.y = 3.;
+            ui.spacing_mut().item_spacing.y = 2.;
             ui.spacing_mut().interact_size.y = 25.;
         }
         ScrollArea::vertical().show(ui, |ui| {

@@ -86,10 +86,12 @@ impl Studio {
         self.construction = Default::default();
         self.tool = super::Tool::Draw;
         self.guide = Default::default();
+        self.material_query.clear();
+        self.highlight_color = false;
         self.tab = Default::default();
         self.report = None;
         self.editor = editor;
-        self.line_start = None;
+        self.figures.cancel();
         crate::diagnostics::record(if path.is_some() {
             "Відкрито проєкт"
         } else {
@@ -230,12 +232,14 @@ impl Studio {
                 self.sizing = Sizing::default();
             }
             self.guide = Default::default();
+            self.material_query.clear();
+            self.highlight_color = false;
             self.editor.create();
             self.fit();
             self.tab = Default::default();
             self.report = None;
             self.color = 0;
-            self.line_start = None;
+            self.figures.cancel();
             self.last = None;
             crate::diagnostics::record("Нова сітка");
             self.construction = Default::default();
@@ -302,6 +306,10 @@ impl Studio {
                     .char_limit(38),
             );
             ui.checkbox(&mut settings.cover, "Обкладинка з оглядом усієї схеми");
+            ui.checkbox(
+                &mut settings.rulers,
+                "Нумерація рядів і сітка 5 × 5 для прямокутних схем",
+            );
             if loom {
                 ui.checkbox(&mut settings.rows, "Додати запис кольорів по рядах");
             }
@@ -357,6 +365,7 @@ impl Studio {
                 ui.close();
                 self.photo.open = true;
             }
+            ui.checkbox(&mut self.rulers, "Нумерація та сітка    F3");
             if ui.button("Довідка та клавіші    F1").clicked() {
                 ui.close();
                 self.help_open = true;

@@ -188,19 +188,29 @@ impl Editor {
         true
     }
     pub fn replace_color(&mut self, from: usize, to: usize) -> bool {
-        if from == to || self.palette().0.get(to).is_none() {
+        self.remap_colors(from, to, false)
+    }
+    pub fn swap_colors(&mut self, from: usize, to: usize) -> bool {
+        self.remap_colors(from, to, true)
+    }
+    fn remap_colors(&mut self, from: usize, to: usize, swap: bool) -> bool {
+        if from == to || self.palette().0.get(to).is_none() || self.palette().0.get(from).is_none()
+        {
             return false;
         }
         let remove: BTreeMap<_, _> = self
             .colors()
             .iter()
-            .filter(|&(_, c)| *c == from)
+            .filter(|&(_, c)| *c == from || (swap && *c == to))
             .map(|(&p, &c)| (p, c))
             .collect();
         if remove.is_empty() {
             return false;
         }
-        let insert = remove.keys().map(|&p| (p, to)).collect();
+        let insert = remove
+            .iter()
+            .map(|(&p, &c)| (p, if c == from { to } else { from }))
+            .collect();
         self.apply_fragment(&crate::motif::Fragment { remove, insert })
     }
     pub fn clear_colors(&mut self) {
@@ -463,5 +473,31 @@ mod tests {
         assert!(e.colors().keys().all(|p| e.points().contains(p)));
         e.undo();
         assert!(e.colors().is_empty());
+    }
+    #[test]
+    fn exchange_is_simultaneous_and_preserves_codes_and_history() {
+        let mut e = Editor::demo();
+        let before = e.colors().clone();
+        let palette = e.palette().clone();
+        assert!(!e.swap_colors(0, 0));
+        assert!(!e.swap_colors(0, 24));
+        assert!(!e.swap_colors(24, 0));
+        assert!(!e.swap_colors(22, 23));
+        assert!(e.swap_colors(0, 1));
+        for (p, &i) in &before {
+            assert_eq!(
+                e.colors().get(p).copied(),
+                Some(match i {
+                    0 => 1,
+                    1 => 0,
+                    _ => i,
+                })
+            );
+        }
+        assert!(e.palette() == &palette);
+        e.undo();
+        assert_eq!(e.colors(), &before);
+        e.redo();
+        assert_ne!(e.colors(), &before);
     }
 }
