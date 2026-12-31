@@ -8,7 +8,7 @@ use std::{
     io::{self, Read, Write},
     path::Path,
 };
-pub const PALETTE: [[u8; 3]; 8] = [
+pub const PALETTE: [[u8; 3]; 24] = [
     [150, 52, 81],
     [222, 63, 53],
     [233, 168, 59],
@@ -17,6 +17,22 @@ pub const PALETTE: [[u8; 3]; 8] = [
     [117, 78, 137],
     [42, 37, 42],
     [255, 255, 255],
+    [247, 203, 207],
+    [235, 114, 155],
+    [184, 35, 108],
+    [106, 17, 42],
+    [251, 239, 202],
+    [242, 133, 39],
+    [163, 89, 44],
+    [93, 59, 50],
+    [161, 207, 93],
+    [46, 154, 102],
+    [58, 182, 182],
+    [21, 73, 75],
+    [163, 211, 245],
+    [61, 145, 223],
+    [28, 44, 105],
+    [182, 151, 210],
 ];
 #[derive(Serialize, Deserialize, PartialEq, Clone, Copy)]
 pub struct Sample {
@@ -44,6 +60,8 @@ impl Default for Sizing {
 #[derive(Serialize, Deserialize)]
 pub struct Project {
     version: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    strands: Vec<(i32, u16)>,
     grid: Grid,
     beads: Vec<(Point, usize)>,
     sizing: Sizing,
@@ -52,7 +70,15 @@ pub struct Project {
 impl Project {
     pub fn capture(editor: &Editor, sizing: &Sizing, curved: bool) -> Self {
         Self {
-            version: 1,
+            version: if !editor.grid().needs_v2()
+                && editor.strands().is_empty()
+                && editor.colors().values().all(|&i| i < 8)
+            {
+                1
+            } else {
+                2
+            },
+            strands: editor.strands().iter().map(|(&x, &n)| (x, n)).collect(),
             grid: editor.grid().clone(),
             beads: editor.colors().iter().map(|(&p, &c)| (p, c)).collect(),
             sizing: *sizing,
@@ -70,7 +96,8 @@ impl Project {
             )
         };
         let s = self.sizing;
-        if self.version != 1
+        if !(1..=2).contains(&self.version)
+            || (self.version == 1 && (!self.strands.is_empty() || self.grid.needs_v2()))
             || !(0..=100000).contains(&s.clasp)
             || [s.target, s.mesh.x, s.mesh.y, s.loom.x, s.loom.y]
                 .into_iter()
@@ -78,18 +105,31 @@ impl Project {
         {
             return Err(invalid());
         }
-        let points = self.grid.points();
+        let mut points = self.grid.points();
+        let mut strands = BTreeMap::new();
+        for (x, count) in self.strands {
+            if !matches!(self.grid, Grid::Tiers(..)) || strands.insert(x, count).is_some() {
+                return Err(invalid());
+            }
+        }
+        if !crate::pattern::attach(&mut points, &strands) {
+            return Err(invalid());
+        }
         if points.is_empty() {
             return Err(invalid());
         }
         let mut colors = BTreeMap::new();
         for (p, c) in self.beads {
-            if c >= PALETTE.len() || !points.contains(&p) || colors.insert(p, c).is_some() {
+            if (self.version == 1 && c >= 8)
+                || c >= PALETTE.len()
+                || !points.contains(&p)
+                || colors.insert(p, c).is_some()
+            {
                 return Err(invalid());
             }
         }
         Ok((
-            Editor::from_drawing(self.grid, points, colors),
+            Editor::from_drawing(self.grid, points, colors, strands),
             s,
             self.curved,
         ))
@@ -120,6 +160,21 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn new_features_only_require_v2_when_used() -> io::Result<()> {
+        let mut e = Editor::demo();
+        assert_eq!(Project::capture(&e, &Sizing::default(), false).version, 1);
+        assert!(e.add_strand((crate::pattern::HALF, 24), 3, 23));
+        let p = Project::capture(&e, &Sizing::default(), true);
+        assert_eq!(p.version, 2);
+        let (loaded, _, _) = serde_json::from_slice::<Project>(&p.encode()?)?.open()?;
+        assert_eq!(loaded.points(), e.points());
+        assert_eq!(loaded.colors(), e.colors());
+        let mut invalid = p;
+        invalid.strands = vec![(-1, 4)];
+        assert!(invalid.open().is_err());
+        Ok(())
+    }
     #[test]
     fn previous_windows_project_round_trip() -> io::Result<()> {
         let (editor, sizing, arc) = load(Path::new("tests/fixtures/windows-0.1.0.biser"))?;
@@ -160,7 +215,7 @@ mod tests {
     fn invalid_projects_are_rejected() {
         let project = || Project::capture(&Editor::demo(), &Sizing::default(), false);
         let mut p = project();
-        p.version = 2;
+        p.version = 3;
         assert!(p.open().is_err());
         let mut p = project();
         p.beads.push(((0, 3), 1));

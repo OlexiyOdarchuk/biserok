@@ -24,6 +24,7 @@ pub(super) struct Files {
 }
 
 pub(super) fn error(err: io::Error) {
+    crate::diagnostics::error(err.kind());
     MessageDialog::new()
         .set_title("БісерОК • Помилка")
         .set_description(err.to_string())
@@ -75,7 +76,15 @@ impl Studio {
         (editor, sizing, curved): (crate::editor::Editor, Sizing, bool),
         path: Option<PathBuf>,
     ) {
+        self.selection.cancel();
+        self.construction = Default::default();
+        self.tool = super::Tool::Draw;
         self.editor = editor;
+        crate::diagnostics::record(if path.is_some() {
+            "Відкрито проєкт"
+        } else {
+            "Відновлено чернетку"
+        });
         self.files.print = Default::default();
         self.sizing = sizing;
         self.curved = curved;
@@ -166,6 +175,7 @@ impl Studio {
         project::write_atomic(&path, &self.bytes()?)?;
         self.remember(&path);
         self.files.path = Some(path);
+        crate::diagnostics::record("Проєкт збережено");
         self.files.saved = Some(self.mark());
         self.clear_draft();
         Ok(())
@@ -203,7 +213,21 @@ impl Studio {
     pub(super) fn new_grid(&mut self) {
         if self.confirm_leave() {
             self.clear_draft();
+            if !self.editor.previewing() {
+                self.editor.draft = match self.editor.grid() {
+                    crate::pattern::Grid::Tiers(..) => crate::pattern::Grid::uniform(9, 5, 4),
+                    crate::pattern::Grid::Free(..) => crate::pattern::Grid::Free(48, 32),
+                    crate::pattern::Grid::Loom(..) => crate::pattern::Grid::Loom(48, 18),
+                };
+                self.curved = false;
+                self.sizing = Sizing::default();
+            }
             self.editor.create();
+            crate::diagnostics::record("Нова сітка");
+            self.construction = Default::default();
+            self.selection.cancel();
+            self.tool = super::Tool::Draw;
+            self.preview = None;
             self.files.print = Default::default();
             self.files.path = None;
             self.files.saved = None;
@@ -303,6 +327,15 @@ impl Studio {
     }
     pub(super) fn file_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("Файл", |ui| {
+            if ui.button("Фото для змальовування…").clicked() {
+                ui.close();
+                self.photo.open = true;
+            }
+            if ui.button("Журнал подій…").clicked() {
+                ui.close();
+                self.log_open = true;
+            }
+            ui.separator();
             if ui.button("Відкрити…    Ctrl+O").clicked() {
                 ui.close();
                 self.open_file();

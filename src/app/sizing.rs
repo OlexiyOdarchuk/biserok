@@ -51,7 +51,7 @@ impl Sizing {
         });
         let (count, pitch, limit, unit) = match grid {
             Grid::Tiers(w, _) => (w, sample.x, 60, "ромбів"),
-            Grid::Loom(_, h) => (h, sample.y, 300, "рядів"),
+            Grid::Loom(_, h) | Grid::Free(_, h) => (h, sample.y, 300, "рядів"),
         };
         let Some((a, b)) = pattern::fit(self.target, self.clasp, pitch) else {
             ui.colored_label(WINE, "Застібка має бути коротшою за виріб.");

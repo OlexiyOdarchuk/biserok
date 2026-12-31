@@ -2,20 +2,20 @@
 mod canvas;
 mod construction;
 mod files;
+mod photo;
 mod recent;
 mod release;
+mod selection;
 mod sizing;
 mod theme;
 mod toolbar;
+mod welcome;
+use crate::editor::Editor;
 use crate::project::Sizing;
-use crate::{
-    editor::Editor,
-    pattern::{Grid, Point},
-};
 use eframe::egui::*;
 use release::ReleaseState;
 pub(crate) use release::UpdateWorker;
-use std::collections::BTreeSet;
+
 use theme::PAPER;
 pub(crate) use theme::setup;
 
@@ -25,15 +25,24 @@ enum Tool {
     Erase,
     Pick,
     Pan,
+    Select,
+    Strand,
 }
 
 pub(crate) struct Studio {
     editor: Editor,
     files: files::Files,
     logo: Option<TextureHandle>,
+    photo: photo::Photo,
+    log_open: bool,
+    intro: Option<welcome::Welcome>,
     status: ReleaseState,
     sizing: Sizing,
-    preview: Option<(Grid, BTreeSet<Point>)>,
+    preview: Option<canvas::Preview>,
+    construction: construction::History,
+    strand_count: u16,
+    trim: bool,
+    selection: selection::Selection,
     tool: Tool,
     color: usize,
     curved: bool,
@@ -52,9 +61,16 @@ impl Studio {
                 ..Default::default()
             },
             logo: None,
+            photo: Default::default(),
+            log_open: false,
+            intro: None,
             status: ReleaseState::Manual,
             sizing: Sizing::default(),
             preview: None,
+            construction: Default::default(),
+            strand_count: 3,
+            trim: false,
+            selection: Default::default(),
             tool: Tool::Draw,
             color: 0,
             zoom: 1.,
@@ -69,6 +85,7 @@ impl Studio {
     pub(crate) fn with_window(logo: TextureHandle, worker: Option<UpdateWorker>) -> Self {
         let mut studio = Self {
             logo: Some(logo),
+            intro: welcome::Welcome::start(),
             status: worker.map_or(ReleaseState::Manual, ReleaseState::Checking),
             ..Self::new()
         };
@@ -78,8 +95,55 @@ impl Studio {
         studio
     }
     fn show(&mut self, ui: &mut Ui) {
+        if let Some(intro) = &mut self.intro {
+            if intro.show(ui) {
+                return;
+            }
+            self.intro = None;
+            ui.ctx().request_repaint();
+        }
         self.status.poll();
-        if !ui.ctx().egui_wants_keyboard_input() {
+        self.photo.show(ui.ctx());
+        if self.log_open {
+            Window::new("Журнал подій")
+                .open(&mut self.log_open)
+                .default_width(490.)
+                .show(ui.ctx(), |ui| {
+                    let text = crate::diagnostics::text();
+                    ui.horizontal(|ui| {
+                        if ui.button("Копіювати журнал").clicked() {
+                            ui.ctx().copy_text(text.clone());
+                        }
+                        if ui.button("Очистити").clicked()
+                            && let Err(e) = crate::diagnostics::clear()
+                        {
+                            files::error(e);
+                        }
+                    });
+                    ui.small(
+                        "Останні 200 подій на цьому пристрої. Автоматичного надсилання немає.",
+                    );
+                    ScrollArea::vertical()
+                        .max_height(320.)
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            ui.add(
+                                TextEdit::multiline(&mut text.as_str())
+                                    .font(TextStyle::Monospace)
+                                    .desired_width(f32::INFINITY),
+                            );
+                        });
+                });
+        }
+        if self.selection.revision != self.editor.revision
+            || self.editor.previewing()
+            || self.tool != Tool::Select
+        {
+            self.selection.cancel();
+            self.selection.revision = self.editor.revision;
+        }
+        if !ui.ctx().egui_wants_keyboard_input() && !self.files.print_open {
+            self.selection_keys(ui);
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab)) {
                 ui.memory_mut(|memory| memory.move_focus(FocusDirection::None));
                 if self.editor.hints().is_empty() {
@@ -90,6 +154,7 @@ impl Studio {
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 self.editor.dismiss();
+                self.selection.cancel();
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Space)) {
                 self.editor.assist = true;
@@ -99,9 +164,9 @@ impl Studio {
                 i.consume_key(Modifiers::COMMAND, Key::Y)
                     || i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
             }) {
-                self.editor.redo();
+                self.redo();
             } else if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
-                self.editor.undo();
+                self.undo();
             }
         }
         self.panels(ui);
@@ -110,6 +175,23 @@ impl Studio {
             .show(ui, |ui| {
                 if self.editor.previewing() {
                     self.editor.dismiss();
+                } else if self.tool == Tool::Strand {
+                    self.editor.dismiss();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Вниз");
+                        ui.add(DragValue::new(&mut self.strand_count).range(1..=100));
+                        ui.label("шт.");
+                        ui.toggle_value(&mut self.trim, "Зняти одну");
+                        ui.small("Клацніть нижню бісерину силянки");
+                    });
+                } else if self.tool == Tool::Select {
+                    if self.selection.revision != self.editor.revision {
+                        self.selection.cancel();
+                        self.selection.revision = self.editor.revision;
+                    }
+                    Frame::NONE
+                        .inner_margin(Margin::symmetric(10, 6))
+                        .show(ui, |ui| self.selection_bar(ui));
                 } else if self.editor.assist {
                     Frame::NONE
                         .inner_margin(Margin::symmetric(10, 6))
@@ -130,7 +212,35 @@ impl eframe::App for Studio {
 mod tests {
     use super::theme::COLORS;
     use super::*;
-    use crate::completion;
+    use crate::{completion, pattern::Grid};
+    #[test]
+    fn changing_a_diamond_and_adding_a_tier_undo_before_ink() {
+        let mut s = Studio::new();
+        s.editor.accept();
+        let original = s.editor.colors().clone();
+        let initial = s.editor.draft.clone();
+        let first = Grid::uniform(9, 4, 3);
+        s.change_construction(first.clone(), false);
+        s.change_construction(Grid::uniform(9, 5, 3), true);
+        s.undo();
+        assert!(s.editor.draft == first && !s.curved);
+        s.undo();
+        assert!(s.editor.draft == initial);
+        assert_eq!(s.editor.colors(), &original);
+        s.redo();
+        assert!(s.editor.draft == first);
+    }
+    #[test]
+    fn painting_after_undo_discards_the_construction_redo() {
+        let mut s = Studio::new();
+        let initial = s.editor.draft.clone();
+        s.change_construction(Grid::uniform(9, 5, 3), false);
+        s.undo();
+        s.editor.accept();
+        assert!(s.editor.revision > 0);
+        s.redo();
+        assert!(s.editor.draft == initial);
+    }
     #[test]
     fn laptop_layout_renders_beads_and_accepts_a_click() {
         let mut studio = Studio::new();

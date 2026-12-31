@@ -88,20 +88,24 @@ impl Studio {
                     }
                     ui.label(bold("БісерОК", 20.).color(DARK));
                     self.file_menu(ui);
+                    if ui.available_width() > 730. {
+                        ui.toggle_value(&mut self.photo.open, "Фото");
+                    }
                     ui.separator();
                     ui.label(match self.editor.draft {
                         Grid::Tiers(..) => "Силянка",
+                        Grid::Free(..) => "Вільна",
                         Grid::Loom(..) => "Гердан",
                     });
                     if ui.button("Скасувати").on_hover_text("Ctrl+Z").clicked() {
-                        self.editor.undo();
+                        self.undo();
                     }
                     if ui
                         .button("Повернути")
                         .on_hover_text("Ctrl+Y або Ctrl+Shift+Z")
                         .clicked()
                     {
-                        self.editor.redo();
+                        self.redo();
                     }
                     ui.toggle_value(&mut self.panels, "Панелі")
                         .on_hover_text("Tab");
@@ -133,10 +137,26 @@ impl Studio {
             )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(bold("Палітра", 14.));
-                    for (i, c) in COLORS.iter().enumerate() {
+                    ui.menu_button(
+                        bold(&format!("Палітра · {}", COLORS.len()), 14.),
+                        |ui| {
+                            ui.label("Оберіть колір");
+                            palette_grid(ui, self);
+                        },
+                    );
+                    let slots =
+                        (((ui.available_width() - 240.) / 40.).floor() as usize).clamp(1, 8);
+                    let first = self.color / slots * slots;
+                    for (i, c) in COLORS.iter().enumerate().skip(first).take(slots) {
                         let (rect, response) =
                             ui.allocate_exact_size(Vec2::splat(32.), Sense::click());
+                        let response = response.on_hover_text(format!(
+                            "{}   #{:02X}{:02X}{:02X}",
+                            char::from(b'A' + i as u8),
+                            c.r(),
+                            c.g(),
+                            c.b()
+                        ));
                         let p = ui.painter();
                         p.circle(
                             rect.center(),
@@ -155,7 +175,11 @@ impl Studio {
                         }
                         if response.clicked() {
                             self.color = i;
-                            self.tool = Tool::Draw;
+                            if self.tool != Tool::Strand {
+                                self.tool = Tool::Draw;
+                            } else {
+                                self.trim = false;
+                            }
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -182,8 +206,13 @@ impl Studio {
                         (Tool::Draw, "Олівець"),
                         (Tool::Erase, "Гумка"),
                         (Tool::Pick, "Піпетка"),
+                        (Tool::Select, "Виділити"),
+                        (Tool::Strand, "Низка"),
                         (Tool::Pan, "Рука"),
                     ] {
+                        if tool == Tool::Strand && !matches!(self.editor.grid(), Grid::Tiers(..)) {
+                            continue;
+                        }
                         if theme::tool(ui, tool, self.tool == tool, label).clicked() {
                             self.tool = tool;
                         }
@@ -209,4 +238,42 @@ impl Studio {
                 });
         }
     }
+}
+
+fn palette_grid(ui: &mut Ui, studio: &mut Studio) {
+    eframe::egui::Grid::new("all-colors")
+        .num_columns(4)
+        .spacing([6., 6.])
+        .show(ui, |ui| {
+            for (i, &c) in COLORS.iter().enumerate() {
+                let text = char::from(b'A' + i as u8).to_string();
+                let ink = if c.intensity() > 0.55 {
+                    Color32::BLACK
+                } else {
+                    Color32::WHITE
+                };
+                let button = Button::new(RichText::new(text).strong().color(ink))
+                    .fill(c)
+                    .stroke(Stroke::new(
+                        if studio.color == i { 2.5 } else { 0.5 },
+                        if studio.color == i { WINE } else { MUTED },
+                    ));
+                if ui
+                    .add_sized([46., 31.], button)
+                    .on_hover_text(format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b()))
+                    .clicked()
+                {
+                    studio.color = i;
+                    if studio.tool != Tool::Strand {
+                        studio.tool = Tool::Draw;
+                    } else {
+                        studio.trim = false;
+                    }
+                    ui.close();
+                }
+                if i % 4 == 3 {
+                    ui.end_row();
+                }
+            }
+        });
 }

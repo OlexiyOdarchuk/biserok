@@ -1,0 +1,207 @@
+//! Reference photos remain in memory. Only decoded pixels reach the UI.
+use eframe::egui::*;
+use image::ImageDecoder;
+use std::{
+    io::{self, Cursor, Read},
+    path::PathBuf,
+    sync::mpsc,
+};
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+
+fn validate_size(w: u32, h: u32) -> io::Result<()> {
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 40_000_000 || w.max(h) > 16384 {
+        Err(io::Error::other(
+            "Зображення завелике або пошкоджене. Максимум 40 Мп.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+fn decode(bytes: &[u8]) -> io::Result<ColorImage> {
+    if bytes.len() > MAX_BYTES {
+        return Err(io::Error::other("Максимальний розмір фото — 32 МБ"));
+    }
+    let bad = |_: image::ImageError| {
+        io::Error::other("Не вдалося прочитати фото. Виберіть PNG, JPEG або WebP.")
+    };
+    let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let mut decoder = reader.into_decoder().map_err(bad)?;
+    let (w, h) = decoder.dimensions();
+    validate_size(w, h)?;
+    let orientation = decoder.orientation().map_err(bad)?;
+    let mut im = image::DynamicImage::from_decoder(decoder).map_err(bad)?;
+    im.apply_orientation(orientation);
+    if w.max(h) > 2048 {
+        im = im.thumbnail(2048, 2048);
+    }
+    let rgba = im.into_rgba8();
+    Ok(ColorImage::from_rgba_unmultiplied(
+        [rgba.width() as usize, rgba.height() as usize],
+        &rgba,
+    ))
+}
+fn load(path: PathBuf) -> io::Result<ColorImage> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    decode(&bytes)
+}
+pub(super) struct Photo {
+    pub open: bool,
+    pending: Option<mpsc::Receiver<io::Result<ColorImage>>>,
+    texture: Option<TextureHandle>,
+    zoom: f32,
+    opacity: f32,
+    pos: Vec2,
+}
+impl Default for Photo {
+    fn default() -> Self {
+        Self {
+            open: false,
+            pending: None,
+            texture: None,
+            zoom: 1.,
+            opacity: 1.,
+            pos: Vec2::ZERO,
+        }
+    }
+}
+impl Photo {
+    fn request(&mut self, ctx: &Context, file: PathBuf) {
+        self.open = true;
+        let (tx, rx) = mpsc::channel();
+        let context = ctx.clone();
+        let spawn = std::thread::Builder::new()
+            .name("photo".into())
+            .spawn(move || {
+                let result = load(file);
+                let _ = tx.send(result);
+                context.request_repaint();
+            });
+        match spawn {
+            Ok(_) => self.pending = Some(rx),
+            Err(e) => super::files::error(e),
+        }
+    }
+    fn reset(&mut self) {
+        self.zoom = 1.;
+        self.opacity = 1.;
+        self.pos = Vec2::ZERO;
+    }
+    pub(super) fn show(&mut self, ctx: &Context) {
+        if self.pending.is_none()
+            && let Some(file) = ctx.input(|i| i.raw.dropped_files.first().cloned())
+        {
+            self.request(ctx, file.path().to_owned());
+        }
+        if let Some(rx) = &self.pending {
+            let ready = match rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err(io::Error::other("Завантаження фото перервано")))
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+            if let Some(result) = ready {
+                self.pending = None;
+                match result {
+                    Ok(pixels) => {
+                        self.texture =
+                            Some(ctx.load_texture("reference", pixels, TextureOptions::LINEAR));
+                        self.reset();
+                        crate::diagnostics::record("Фото відкрито");
+                    }
+                    Err(e) => super::files::error(e),
+                }
+            }
+        }
+        if !self.open {
+            return;
+        }
+        let mut open = true;
+        Window::new("Фото для змальовування")
+            .default_size(vec2(366., 390.))
+            .min_size(vec2(255., 200.))
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(self.pending.is_none(), Button::new("Вибрати фото…"))
+                        .clicked()
+                        && let Some(path) = rfd::FileDialog::new()
+                            .add_filter("Фото", &["png", "jpg", "jpeg", "webp"])
+                            .pick_file()
+                    {
+                        self.request(ctx, path);
+                    }
+                    if self.texture.is_some() {
+                        if ui.button("Вмістити").clicked() {
+                            self.reset();
+                        }
+                        if ui.button("Прибрати").clicked() {
+                            self.texture = None;
+                        }
+                    }
+                    if self.pending.is_some() {
+                        ui.spinner();
+                    }
+                });
+                ui.small(
+                    "Перетягніть фото у вікно. Коліщатко змінює масштаб, миша пересуває фото.",
+                );
+                if self.texture.is_some() {
+                    ui.add(Slider::new(&mut self.opacity, 0.1..=1.).text("Непрозорість"));
+                }
+                let (response, painter) =
+                    ui.allocate_painter(ui.available_size().max(vec2(160., 100.)), Sense::drag());
+                let area = response.rect;
+                if let Some(t) = &self.texture {
+                    if response.dragged() {
+                        self.pos += response.drag_delta();
+                    }
+                    if let Some(p) = response.hover_pos() {
+                        let scale = (self.zoom
+                            * (ui.input(|i| i.smooth_scroll_delta.y) * 0.005).exp())
+                        .clamp(0.25, 12.);
+                        let anchor = p - area.center();
+                        self.pos = anchor + (self.pos - anchor) * (scale / self.zoom);
+                        self.zoom = scale;
+                    }
+                    let sz = t.resolution_vec2();
+                    let scale = (area.width() / sz.x).min(area.height() / sz.y) * self.zoom;
+                    painter.image(
+                        t.id(),
+                        Rect::from_center_size(area.center() + self.pos, sz * scale),
+                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                        Color32::WHITE.gamma_multiply(self.opacity),
+                    );
+                } else {
+                    painter.rect_filled(area, 8., super::theme::PAPER);
+                    painter.text(
+                        area.center(),
+                        Align2::CENTER_CENTER,
+                        "PNG   ·   JPEG   ·   WebP",
+                        FontId::proportional(15.),
+                        super::theme::MUTED,
+                    );
+                }
+            });
+        self.open = open;
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn decoding_is_bounded_and_recognizes_data_without_filename()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let pixels = decode(include_bytes!("../../assets/brand/biser-ok.png"))?;
+        assert!(pixels.width() > 0 && pixels.width() <= 2048);
+        assert!(decode(b"fake.jpg").is_err());
+        assert!(decode(&[]).is_err());
+        assert!(validate_size(25000, 25000).is_err());
+        assert!(validate_size(0, 10).is_err());
+        Ok(())
+    }
+}

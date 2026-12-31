@@ -15,9 +15,19 @@ pub enum Layout {
     },
 }
 impl Layout {
+    #[cfg(test)]
     pub fn new(grid: &Grid, curved: bool) -> Self {
-        let (width, height) = grid.bounds();
+        Self::drawing(grid, curved, &grid.points())
+    }
+    pub fn drawing(grid: &Grid, curved: bool, points: &std::collections::BTreeSet<Point>) -> Self {
+        let (width, base_height) = grid.bounds();
+        let height = if matches!(grid, Grid::Tiers(..)) {
+            points.iter().map(|p| p.1).max().unwrap_or(base_height)
+        } else {
+            base_height
+        };
         let (sx, sy) = match grid {
+            Grid::Free(..) => (1., 1.),
             Grid::Loom(..) => (1., 0.82),
             Grid::Tiers(..) => (3. / HALF as f32, 1.),
         };
