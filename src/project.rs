@@ -55,6 +55,16 @@ impl Project {
             curved,
         }
     }
+    pub fn selection(editor: &Editor, motif: &crate::motif::Motif) -> io::Result<Self> {
+        let mut project = Self::capture(editor, &Sizing::default(), false);
+        project
+            .beads
+            .retain(|(p, c)| motif.source().get(p) == Some(c));
+        if project.beads.is_empty() || project.beads.len() != motif.source().len() {
+            return Err(io::Error::other("Виділіть мотив ще раз"));
+        }
+        Ok(project)
+    }
     pub fn encode(&self) -> io::Result<Vec<u8>> {
         Ok(serde_json::to_vec(self)?)
     }

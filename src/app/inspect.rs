@@ -1,4 +1,4 @@
-//! Inspect painted components without changing the active project.
+//! Inspect painted components and preview optional connections.
 use super::{Studio, theme};
 use crate::{
     connections::{self, Connections},
@@ -20,19 +20,28 @@ pub(super) struct Report {
     revision: u64,
     groups: Vec<BTreeSet<Point>>,
     selected: usize,
+    singles: Vec<connections::SingleGap>,
+    single: Option<usize>,
+    focus: Option<Point>,
     start: Option<Point>,
     end: Option<Point>,
     path: Vec<Point>,
+    gaps: Vec<Point>,
 }
 impl Report {
     fn new(e: &Editor) -> Self {
+        let groups = connections::groups(e);
         Self {
+            singles: connections::single_gaps(e, &groups),
+            single: None,
+            focus: None,
             revision: e.revision,
-            groups: connections::groups(e),
+            groups,
             selected: 0,
             start: None,
             end: None,
             path: vec![],
+            gaps: vec![],
         }
     }
     pub(super) fn click(&mut self, e: &Editor, p: Point) {
@@ -43,11 +52,16 @@ impl Report {
             && self.end.is_none()
         {
             self.end = Some(p);
-            self.path = Connections::new(e).path(e, start, p).unwrap_or_default();
+            let graph = Connections::new(e);
+            if self.contains(&p) {
+                self.path = graph.path(e, start, p).unwrap_or_default();
+            } else if let Some(route) = graph.bridge(e, [start], |q| q == p) {
+                self.preview(e, route);
+            }
         } else {
+            self.reset();
             self.start = Some(p);
-            self.end = None;
-            self.path.clear();
+
             self.selected = self
                 .groups
                 .iter()
@@ -55,28 +69,137 @@ impl Report {
                 .unwrap_or_default();
         }
     }
+    fn preview(&mut self, e: &Editor, route: Vec<Point>) {
+        self.start = route.first().copied();
+        self.end = route.last().copied();
+        self.gaps = route
+            .iter()
+            .copied()
+            .filter(|p| !e.colors().contains_key(p))
+            .collect();
+        self.path = route;
+    }
+    fn show_gap(&mut self, index: usize) {
+        self.reset();
+        if let Some(gap) = self.singles.get(index) {
+            self.single = Some(index);
+            self.focus = Some(gap.point);
+            self.gaps.push(gap.point);
+        }
+    }
+    pub(super) fn take_focus(&mut self) -> Option<Point> {
+        self.focus.take()
+    }
+    fn nearest(&mut self, e: &Editor) {
+        self.reset();
+        if let Some(group) = self.groups.get(self.selected)
+            && let Some(route) =
+                Connections::new(e).bridge(e, group.iter().copied(), |p| !group.contains(&p))
+        {
+            self.preview(e, route);
+        }
+    }
+    fn fill(&self, e: &mut Editor, color: usize) -> bool {
+        self.revision == e.revision
+            && color < e.palette().0.len()
+            && !self.gaps.is_empty()
+            && e.apply_fragment(&crate::motif::Fragment {
+                remove: Default::default(),
+                insert: self.gaps.iter().map(|&p| (p, color)).collect(),
+            })
+    }
     pub(super) fn contains(&self, p: &Point) -> bool {
+        if let Some(gap) = self.single.and_then(|i| self.singles.get(i)) {
+            return gap
+                .groups
+                .iter()
+                .any(|&id| self.groups.get(id).is_some_and(|g| g.contains(p)));
+        }
         self.groups
             .get(self.selected)
             .is_some_and(|g| g.contains(p))
     }
-    pub(super) fn overlay(&self, painter: &Painter, radius: f32, screen: impl Fn(Point) -> Pos2) {
+    pub(super) fn overlay(
+        &self,
+        painter: &Painter,
+        radius: f32,
+        color: Color32,
+        screen: impl Fn(Point) -> Pos2,
+    ) {
         if self.path.len() > 1 {
             let path: Vec<_> = self.path.iter().copied().map(&screen).collect();
             painter.add(Shape::line(path.clone(), Stroke::new(4., Color32::WHITE)));
             painter.add(Shape::line(path, Stroke::new(2., theme::WINE)));
         }
+        for &p in &self.gaps {
+            if self.single.is_some() {
+                painter.circle_stroke(screen(p), radius.max(5.) + 5., Stroke::new(2., theme::WINE));
+            }
+            painter.circle(
+                screen(p),
+                radius.max(2.),
+                color,
+                Stroke::new(1., Color32::WHITE),
+            );
+            painter.circle_stroke(
+                screen(p),
+                radius.max(2.) + 1.,
+                Stroke::new(1.5, theme::WINE),
+            );
+        }
         for p in [self.start, self.end].into_iter().flatten() {
             painter.circle_stroke(screen(p), radius + 3., Stroke::new(2.5, theme::WINE));
         }
     }
-    fn panel(&mut self, ui: &mut Ui) {
+    fn single_panel(&mut self, ui: &mut Ui, editor: &mut Editor, color: usize, index: usize) {
+        let count = self.singles.len();
+        ui.strong("Одна бісерина");
+        ui.horizontal(|ui| {
+            if ui.add_enabled(index > 0, Button::new("Назад")).clicked() {
+                self.show_gap(index.saturating_sub(1));
+            }
+            ui.label(format!("{} із {count}", index + 1));
+            if ui
+                .add_enabled(index + 1 < count, Button::new("Далі"))
+                .clicked()
+            {
+                self.show_gap(index + 1);
+            }
+        });
+        if let Some(gap) = self.single.and_then(|i| self.singles.get(i)) {
+            ui.label(format!("Об’єднає ділянок · {}", gap.groups.len()));
+        }
+        ui.small("Виберіть колір унизу. Навмисний пропуск можна залишити.");
+        if ui.button("Додати бісерину").clicked() && self.fill(editor, color) {
+            *self = Self::new(editor);
+            ui.ctx().request_repaint();
+            return;
+        }
+        if ui.button("До огляду ділянок").clicked() {
+            self.reset();
+        }
+    }
+    fn panel(&mut self, ui: &mut Ui, editor: &mut Editor, color: usize) {
         ui.label(theme::bold("Зв’язки між бісеринами", 16.));
         if self.groups.is_empty() {
             ui.label("Спочатку зафарбуйте бісерини на схемі.");
             return;
         }
         ui.label(format!("Окремих ділянок · {}", self.groups.len()));
+        if let Some(index) = self.single {
+            self.single_panel(ui, editor, color, index);
+            return;
+        }
+        if !self.singles.is_empty()
+            && ui
+                .button(format!("Одна бісерина · {}", self.singles.len()))
+                .on_hover_text("Показати місця, де одна бісерина з’єднає кілька ділянок")
+                .clicked()
+        {
+            self.show_gap(0);
+            ui.ctx().request_repaint();
+            return;
+        }
         ui.small("Враховано лише зафарбовані місця. Пропуски можуть бути частиною задуму.");
         ui.horizontal(|ui| {
             let count = self.groups.len();
@@ -100,6 +223,16 @@ impl Report {
         if let Some(group) = self.groups.get(self.selected) {
             ui.strong(format!("Підсвічено · {} шт.", group.len()));
         }
+        if self.groups.len() > 1
+            && ui
+                .button("Знайти з’єднання")
+                .on_hover_text(
+                    "З’єднати виділену ділянку з іншою з найменшою кількістю нових бісерин",
+                )
+                .clicked()
+        {
+            self.nearest(editor);
+        }
         ui.separator();
         ui.label(theme::bold("Перевірити перехід", 15.));
         match (self.start, self.end) {
@@ -108,6 +241,16 @@ impl Report {
             }
             (Some(_), None) => {
                 ui.label("Тепер виберіть кінцеву бісерину.");
+            }
+            _ if !self.gaps.is_empty() => {
+                ui.strong(format!("Бракує бісерин · {}", self.gaps.len()));
+                ui.small("Оберіть колір унизу. Зафарбовані місця залишаться без змін.");
+                if ui.button("Заповнити пропуски").clicked() && self.fill(editor, color)
+                {
+                    *self = Self::new(editor);
+                    ui.ctx().request_repaint();
+                    return;
+                }
             }
             _ if self.path.is_empty() => {
                 ui.colored_label(
@@ -122,12 +265,15 @@ impl Report {
         if self.start.is_some() && ui.button("Скинути точки").clicked() {
             self.reset();
         }
-        ui.small("Показано найкоротший шлях по сітці. Прохід голки та міцність кріплень залежать від техніки.");
+        ui.small("З’єднання підбирається по сітці. Прохід голки та міцність кріплень залежать від техніки.");
     }
     fn reset(&mut self) {
+        self.single = None;
+        self.focus = None;
         self.start = None;
         self.end = None;
         self.path.clear();
+        self.gaps.clear();
     }
 }
 impl Studio {
@@ -146,7 +292,7 @@ impl Studio {
         if let Some(report) = &mut self.report {
             ScrollArea::vertical()
                 .id_salt("links")
-                .show(ui, |ui| report.panel(ui));
+                .show(ui, |ui| report.panel(ui, &mut self.editor, self.color));
         }
     }
 }
@@ -156,6 +302,68 @@ mod tests {
     use super::*;
     use crate::pattern::Grid;
 
+    #[test]
+    fn browse_single_gaps_without_painting_or_losing_the_original_colors() {
+        let mut e = Editor::demo();
+        e.draft = Grid::Free(5, 1);
+        e.create();
+        e.stroke([(0, 0), (2, 0), (4, 0)], Some(1), None);
+        e.finish_stroke();
+        let original = e.colors().clone();
+        let mut r = Report::new(&e);
+        r.show_gap(0);
+        assert_eq!(r.gaps, [(1, 0)]);
+        assert!(r.contains(&(2, 0)) && !r.contains(&(4, 0)));
+        r.show_gap(1);
+        assert_eq!(r.take_focus(), Some((3, 0)));
+        assert_eq!(r.take_focus(), None);
+        assert_eq!(e.colors(), &original);
+        assert!(r.fill(&mut e, 4));
+        assert_eq!(e.colors().get(&(3, 0)), Some(&4));
+        assert_eq!(Report::new(&e).singles.len(), 1);
+        e.undo();
+        assert_eq!(e.colors(), &original);
+        r.reset();
+        assert!(r.gaps.is_empty() && r.single.is_none());
+    }
+
+    #[test]
+    fn palette_keeps_connection_preview_active() {
+        let mut s = Studio::new();
+        s.tab = Tab::Links;
+        s.choose_color(7);
+        assert_eq!(s.color, 7);
+        assert!(s.tab == Tab::Links);
+    }
+    #[test]
+    fn preview_and_repair_are_explicit_reversible_and_revision_bound() {
+        let mut e = Editor::demo();
+        e.draft = Grid::Free(7, 1);
+        e.create();
+        e.stroke([(0, 0), (2, 0), (6, 0)], Some(1), None);
+        e.finish_stroke();
+        let before = e.colors().clone();
+        e.mirror = true;
+        let mut report = Report::new(&e);
+        report.nearest(&e);
+        assert_eq!(report.gaps, [(1, 0)]);
+        assert_eq!(e.colors(), &before);
+        assert!(report.fill(&mut e, 3));
+        assert_eq!(e.colors().len(), 4);
+        assert_eq!(e.colors().get(&(1, 0)), Some(&3));
+        e.undo();
+        assert_eq!(e.colors(), &before);
+        assert!(!report.fill(&mut e, 3));
+        report = Report::new(&e);
+        report.click(&e, (2, 0));
+        report.click(&e, (6, 0));
+        assert_eq!(report.gaps, [(3, 0), (4, 0), (5, 0)]);
+        assert!(report.fill(&mut e, 4));
+        e.undo();
+        assert_eq!(e.colors(), &before);
+        report.reset();
+        assert!(report.gaps.is_empty());
+    }
     #[test]
     fn choosing_and_restarting_a_route_keeps_the_document_unchanged() {
         let mut e = Editor::demo();
@@ -173,7 +381,7 @@ mod tests {
         assert_eq!(report.path, [(0, 0), (1, 0)]);
         report.click(&e, (3, 0));
         report.click(&e, (1, 0));
-        assert!(report.path.is_empty());
+        assert_eq!(report.gaps, [(2, 0)]);
         assert_eq!(report.end, Some((1, 0)));
         assert_eq!(e.revision, revision);
     }

@@ -58,6 +58,7 @@ pub(crate) struct Studio {
     strand_count: u16,
     fringe: fringe::Settings,
     trim: bool,
+    library: Option<selection::library::Library>,
     selection: selection::Selection,
     tool: Tool,
     color: usize,
@@ -100,6 +101,7 @@ impl Studio {
             strand_count: 3,
             fringe: Default::default(),
             trim: false,
+            library: None,
             selection: Default::default(),
             tool: Tool::Draw,
             color: 0,
@@ -139,7 +141,8 @@ impl Studio {
     }
     fn show(&mut self, ui: &mut Ui) {
         let dropped = ui.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
-        if !self.help_open
+        if self.library.is_none()
+            && !self.help_open
             && self.trace.is_none()
             && self.palette_edit.is_none()
             && !self.files.print_open
@@ -155,8 +158,8 @@ impl Studio {
                 self.photo.request(ui.ctx(), path);
             }
         }
-        let was_blocked = self.help_open || self.trace.is_some();
-        if self.trace.is_none() {
+        let was_blocked = self.library.is_some() || self.help_open || self.trace.is_some();
+        if self.library.is_none() && self.trace.is_none() {
             self.help(ui.ctx());
         }
         self.trace_dialog(ui.ctx());
@@ -322,6 +325,7 @@ impl Studio {
                 self.canvas(ui);
             });
         self.file_events(ui);
+        self.library_dialog(ui.ctx());
     }
 }
 impl eframe::App for Studio {
@@ -344,6 +348,34 @@ mod tests {
         fn bytes(&self) -> Result<Vec<u8>, String> {
             std::fs::read(&self.0).map_err(|e| e.to_string())
         }
+    }
+    pub(super) fn click(ctx: &Context, s: &mut Studio, label: &str) -> Result<(), String> {
+        let mut pos = None;
+        for _ in 0..5 {
+            let out = frame(ctx, s, vec![], vec![]);
+            pos = out.shapes.iter().find_map(|shape| match &shape.shape {
+                Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.size() / 2.),
+                _ => None,
+            });
+        }
+        let pos = pos.ok_or_else(|| format!("missing button {label}"))?;
+        for pressed in [true, false] {
+            frame(
+                ctx,
+                s,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: PointerButton::Primary,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+                vec![],
+            );
+        }
+        Ok(())
     }
     pub(super) fn frame(
         ctx: &Context,

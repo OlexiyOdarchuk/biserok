@@ -45,3 +45,9 @@ pub const PALETTE: [[u8; 3]; 24] = [
     [28, 44, 105],
     [182, 151, 210],
 ];
+
+pub fn distance([r, g, b]: [u8; 3], [x, y, z]: [u8; 3]) -> i32 {
+    let mean = (i32::from(r) + i32::from(x)) / 2;
+    let square = |a: u8, b: u8| i32::from(a.abs_diff(b)).pow(2);
+    (512 + mean) * square(r, x) + 1024 * square(g, y) + (767 - mean) * square(b, z)
+}

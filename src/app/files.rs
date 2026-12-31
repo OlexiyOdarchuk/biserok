@@ -385,6 +385,16 @@ impl Studio {
                     }
                 }
             });
+            if ui
+                .add_enabled(
+                    !self.guide.active && !self.editor.previewing(),
+                    eframe::egui::Button::new("Мої мотиви…"),
+                )
+                .clicked()
+            {
+                ui.close();
+                self.open_library();
+            }
             if ui.button("Фото для змальовування…").clicked() {
                 ui.close();
                 self.photo.open = true;
@@ -462,6 +472,7 @@ impl Studio {
         }
         let key = |m, k| {
             !printing
+                && self.library.is_none()
                 && !self.help_open
                 && self.trace.is_none()
                 && self.palette_edit.is_none()

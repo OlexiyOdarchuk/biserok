@@ -192,6 +192,16 @@ impl Studio {
             }
             self.guide.follow = false;
         }
+        if inspecting && let Some(point) = self.report.as_mut().and_then(|r| r.take_focus()) {
+            let (x, y) = layout.place(point);
+            let offset = (vec2(x, y) - size / 2.) * step;
+            if !rect
+                .shrink(step + 10.)
+                .contains(rect.center() + self.pan + offset)
+            {
+                self.pan = -offset;
+            }
+        }
         let origin = rect.center() + self.pan - size * step / 2.;
         if !reading {
             self.photo.underlay(
@@ -370,10 +380,15 @@ impl Studio {
         }
         if inspecting {
             if let Some(report) = &self.report {
-                report.overlay(&painter, radius, |p| {
-                    let (x, y) = layout.place(p);
-                    origin + vec2(x, y) * step
-                });
+                report.overlay(
+                    &painter,
+                    radius,
+                    palette.get(self.color).copied().unwrap_or(WINE),
+                    |p| {
+                        let (x, y) = layout.place(p);
+                        origin + vec2(x, y) * step
+                    },
+                );
             }
             return;
         }

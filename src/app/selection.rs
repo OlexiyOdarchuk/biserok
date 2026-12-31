@@ -1,3 +1,4 @@
+pub(super) mod library;
 use super::{Studio, Tool, theme::WINE};
 use crate::{
     editor::Editor,
@@ -182,6 +183,9 @@ impl Studio {
                     self.selection.placement = None;
                 }
             } else {
+                if ui.button("Мої мотиви…").clicked() {
+                    self.open_library();
+                }
                 if let Some(m) = &self.selection.selected {
                     ui.label(format!("Виділено {}", m.source().len()));
                     if ui.button("Копіювати").on_hover_text("Ctrl+C").clicked() {
