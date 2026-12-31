@@ -142,10 +142,71 @@ pub fn groups(editor: &Editor) -> Vec<BTreeSet<Point>> {
     result
 }
 
+pub struct SingleGap {
+    pub point: Point,
+    pub groups: Vec<usize>,
+}
+
+/// Scan painted boundaries once. Multiple contacts with the same region
+/// count once because all points of each group are visited together.
+pub fn single_gaps(e: &Editor, groups: &[BTreeSet<Point>]) -> Vec<SingleGap> {
+    if groups.len() < 2 {
+        return Vec::new();
+    }
+    let graph = Connections::new(e);
+    let mut contacts = BTreeMap::<Point, Vec<usize>>::new();
+    for (id, group) in groups.iter().enumerate() {
+        for &p in group {
+            graph.neighbors(p, |q| {
+                if e.points().contains(&q) && !e.colors().contains_key(&q) {
+                    let ids = contacts.entry(q).or_default();
+                    if ids.last() != Some(&id) {
+                        ids.push(id);
+                    }
+                }
+            });
+        }
+    }
+    let mut gaps: Vec<_> = contacts
+        .into_iter()
+        .filter(|(_, ids)| ids.len() > 1)
+        .map(|(point, groups)| SingleGap { point, groups })
+        .collect();
+    gaps.sort_unstable_by_key(|g| (std::cmp::Reverse(g.groups.len()), g.point.1, g.point.0));
+    gaps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pattern::HALF;
+
+    #[test]
+    fn one_bead_can_merge_four_regions_but_a_hole_inside_one_is_ignored() {
+        let mut e = Editor::demo();
+        e.draft = Grid::Free(3, 3);
+        e.create();
+        e.stroke([(0, 1), (1, 0), (2, 1), (1, 2)], Some(2), None);
+        let options = single_gaps(&e, &groups(&e));
+        assert_eq!(options.len(), 5);
+        assert_eq!(
+            options.first().map(|g| (g.point, g.groups.len())),
+            Some(((1, 1), 4))
+        );
+        e.stroke([(0, 0), (0, 2), (2, 2)], Some(3), None);
+        assert!(single_gaps(&e, &groups(&e)).is_empty());
+    }
+
+    #[test]
+    fn shared_mesh_vertex_is_a_single_candidate() {
+        let mut e = Editor::demo();
+        e.draft = Grid::uniform(2, 1, 3);
+        e.create();
+        e.stroke([(3 * HALF / 2, 1), (5 * HALF / 2, 1)], Some(1), None);
+        let options = single_gaps(&e, &groups(&e));
+        assert_eq!(options.len(), 1);
+        assert_eq!(options.first().map(|g| g.point), Some((2 * HALF, 2)));
+    }
 
     #[test]
     fn bridge_prefers_one_gap_on_a_detour_to_three_on_the_direct_line() {

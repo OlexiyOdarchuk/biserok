@@ -218,3 +218,9 @@ outside it. Each incoming edge has the same cost for a given destination.
 The inspector retains a preview for one editor revision. Acceptance inserts
 only the missing points via a single Fragment, independent of mirror mode.
 No thread route or proposal is serialized.
+
+The single-bead scan groups boundary contacts by empty position and
+deduplicates adjacent component IDs. Candidates join at least two components.
+The inspector sorts by descending component count, then row and column.
+Navigation requests a one-time pan for off-screen positions and reuses
+the revision-bound fragment insertion.
