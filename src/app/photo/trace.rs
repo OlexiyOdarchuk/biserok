@@ -6,12 +6,7 @@ use eframe::egui::*;
 use crate::app::Studio;
 use crate::layout::Layout;
 
-fn distance([r, g, b]: [u8; 3], [x, y, z]: [u8; 3]) -> i32 {
-    let mean = (i32::from(r) + i32::from(x)) / 2;
-    let square = |a: u8, b: u8| i32::from(a.abs_diff(b)).pow(2);
-    (512 + mean) * square(r, x) + 1024 * square(g, y) + (767 - mean) * square(b, z)
-}
-
+use crate::palette::distance;
 impl Photo {
     fn propose(&self, editor: &Editor, curved: bool) -> Option<Fragment> {
         let data = self.data.as_ref()?;
@@ -160,36 +155,9 @@ mod tests {
 #[cfg(test)]
 mod workflow {
     use super::*;
+    use crate::app::tests::click;
     use crate::app::tests::{File, frame};
     use crate::pattern::Grid as Pattern;
-    fn click(ctx: &Context, s: &mut Studio, label: &str) -> Result<(), String> {
-        let mut pos = None;
-        for _ in 0..5 {
-            let out = frame(ctx, s, vec![], vec![]);
-            pos = out.shapes.iter().find_map(|shape| match &shape.shape {
-                Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.size() / 2.),
-                _ => None,
-            });
-        }
-        let pos = pos.ok_or_else(|| format!("missing button {label}"))?;
-        for pressed in [true, false] {
-            frame(
-                ctx,
-                s,
-                vec![
-                    Event::PointerMoved(pos),
-                    Event::PointerButton {
-                        pos,
-                        pressed,
-                        button: PointerButton::Primary,
-                        modifiers: Modifiers::NONE,
-                    },
-                ],
-                vec![],
-            );
-        }
-        Ok(())
-    }
     #[test]
     fn drop_preview_commit_and_undo() -> Result<(), Box<dyn std::error::Error>> {
         let ctx = Context::default();

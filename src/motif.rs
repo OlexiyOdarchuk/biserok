@@ -40,6 +40,33 @@ impl Motif {
         motif.normalize()?;
         Some(motif)
     }
+    pub fn adapt_palette(
+        &mut self,
+        source: &crate::palette::Palette,
+        target: &crate::palette::Palette,
+    ) {
+        let map = source.0.each_ref().map(|s| {
+            target
+                .0
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, other)| {
+                    (
+                        crate::palette::distance(s.rgb, other.rgb),
+                        other.code != s.code,
+                    )
+                })
+                .map(|(i, _)| i)
+        });
+        for c in self.source.values_mut().chain(self.offsets.values_mut()) {
+            if let Some(original) = source.0.get(*c)
+                && target.0.get(*c) != Some(original)
+                && let Some(Some(index)) = map.get(*c)
+            {
+                *c = *index;
+            }
+        }
+    }
     fn normalize(&mut self) -> Option<()> {
         let (&(x, y), _) = self.offsets.first_key_value()?;
         self.transform(|(a, b)| (a - x, b - y));

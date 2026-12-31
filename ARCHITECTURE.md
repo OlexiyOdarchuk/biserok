@@ -224,3 +224,15 @@ deduplicates adjacent component IDs. Candidates join at least two components.
 The inspector sorts by descending component count, then row and column.
 Navigation requests a one-time pan for off-screen positions and reuses
 the revision-bound fragment insertion.
+
+## Local motif library
+
+Each named entry is a v3 project under the local data directory in motifs/.
+Project::selection includes only selected ink and keeps the source grid,
+strand geometry and palette for validation. Save uses a temporary file with
+persist_noclobber. The library lists regular files with a fixed name prefix
+and loads only the current result through the existing bounded project loader.
+The preview and insertion share a motif cached by selection, palette mode
+and target revision. RGB matching uses the photo sampling distance with
+article codes as a tie breaker. Index mode preserves palette letters.
+Insertion reuses the selection placement and undo logic.
