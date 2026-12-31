@@ -34,6 +34,9 @@ impl Studio {
         self.curved = curved;
     }
     pub(super) fn history_buttons(&mut self) -> (bool, bool) {
+        if let Some(route) = self.active_route() {
+            return route.history();
+        }
         self.sync_construction_history();
         let (undo, redo) = self.editor.history_buttons();
         (
@@ -42,6 +45,10 @@ impl Studio {
         )
     }
     pub(super) fn undo(&mut self) {
+        if let Some(route) = self.active_route() {
+            route.undo();
+            return;
+        }
         self.sync_construction_history();
         if let Some((grid, curve)) = self.construction.past.pop() {
             self.construction
@@ -58,6 +65,10 @@ impl Studio {
         }
     }
     pub(super) fn redo(&mut self) {
+        if let Some(route) = self.active_route() {
+            route.redo();
+            return;
+        }
         self.sync_construction_history();
         if let Some((grid, curve)) = self.construction.future.pop() {
             self.construction

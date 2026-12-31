@@ -161,6 +161,9 @@ impl Studio {
         }) else {
             return;
         };
+        if self.weave_key(key) {
+            return;
+        }
         if let Some(&(tool, _, _, _)) = TOOLS.iter().find(|(_, shortcut, _, _)| *shortcut == key) {
             self.choose_tool(tool);
         }

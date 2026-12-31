@@ -1,5 +1,7 @@
 //! Inspect painted components and preview optional connections.
+mod thread;
 use super::{Studio, theme};
+use crate::route::Route;
 use crate::{
     connections::{self, Connections},
     editor::Editor,
@@ -17,7 +19,9 @@ pub(super) enum Tab {
 }
 
 pub(super) struct Report {
-    revision: u64,
+    local: thread::LocalCopy,
+    pub(super) route: Option<Route>,
+    pub(super) revision: u64,
     groups: Vec<BTreeSet<Point>>,
     selected: usize,
     singles: Vec<connections::SingleGap>,
@@ -32,6 +36,8 @@ impl Report {
     fn new(e: &Editor) -> Self {
         let groups = connections::groups(e);
         Self {
+            local: Default::default(),
+            route: None,
             singles: connections::single_gaps(e, &groups),
             single: None,
             focus: None,
@@ -45,6 +51,13 @@ impl Report {
         }
     }
     pub(super) fn click(&mut self, e: &Editor, p: Point) {
+        if self.revision != e.revision {
+            return;
+        }
+        if let Some(route) = &mut self.route {
+            route.pick(e, p);
+            return;
+        }
         if !e.colors().contains_key(&p) {
             return;
         }
@@ -109,6 +122,9 @@ impl Report {
             })
     }
     pub(super) fn contains(&self, p: &Point) -> bool {
+        if let Some(route) = &self.route {
+            return route.current().is_none_or(|(_, point, _)| point == *p);
+        }
         if let Some(gap) = self.single.and_then(|i| self.singles.get(i)) {
             return gap
                 .groups
@@ -126,6 +142,10 @@ impl Report {
         color: Color32,
         screen: impl Fn(Point) -> Pos2,
     ) {
+        if let Some(route) = &self.route {
+            thread::draw(route, painter, radius, screen);
+            return;
+        }
         if self.path.len() > 1 {
             let path: Vec<_> = self.path.iter().copied().map(&screen).collect();
             painter.add(Shape::line(path.clone(), Stroke::new(4., Color32::WHITE)));
@@ -179,10 +199,24 @@ impl Report {
             self.reset();
         }
     }
-    fn panel(&mut self, ui: &mut Ui, editor: &mut Editor, color: usize) {
+    fn panel(
+        &mut self,
+        ui: &mut Ui,
+        editor: &mut Editor,
+        color: usize,
+        path: Option<&std::path::Path>,
+    ) {
+        if self.route.is_some() {
+            self.thread_panel(ui, editor, path);
+            return;
+        }
         ui.label(theme::bold("Зв’язки між бісеринами", 16.));
         if self.groups.is_empty() {
             ui.label("Спочатку зафарбуйте бісерини на схемі.");
+            return;
+        }
+        if ui.button("Маршрут нитки").clicked() {
+            self.start_route(editor, path);
             return;
         }
         ui.label(format!("Окремих ділянок · {}", self.groups.len()));
@@ -289,10 +323,15 @@ impl Studio {
         {
             self.report = Some(Report::new(&self.editor));
         }
+        let path = if self.dirty() {
+            None
+        } else {
+            self.files.bookmarks.route_path()
+        };
         if let Some(report) = &mut self.report {
-            ScrollArea::vertical()
-                .id_salt("links")
-                .show(ui, |ui| report.panel(ui, &mut self.editor, self.color));
+            ScrollArea::vertical().id_salt("links").show(ui, |ui| {
+                report.panel(ui, &mut self.editor, self.color, path.as_deref())
+            });
         }
     }
 }
@@ -301,6 +340,84 @@ impl Studio {
 mod tests {
     use super::*;
     use crate::pattern::Grid;
+    #[test]
+    fn saved_walk_returns_on_reopen_and_can_be_forgotten() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::app::{guide::bookmarks::Bookmarks, tests::click};
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("Гердан.biser");
+        let book = dir.path().join("bookmarks.json");
+        let ctx = Context::default();
+        theme::setup(&ctx);
+        let mut s = Studio::new();
+        s.files.bookmarks = Bookmarks::open(book.clone())?;
+        s.editor.draft = Grid::Free(3, 1);
+        s.editor.create();
+        s.editor.stroke([(0, 0), (1, 0)], Some(2), None);
+        s.editor.finish_stroke();
+        s.files.path = Some(file.clone());
+        assert!(s.save(false));
+        s.tab = Tab::Links;
+        click(&ctx, &mut s, "Маршрут нитки")?;
+        let report = s.report.as_mut().ok_or("report")?;
+        report.click(&s.editor, (0, 0));
+        report.click(&s.editor, (1, 0));
+        click(&ctx, &mut s, "Плести")?;
+        click(&ctx, &mut s, "Наступна")?;
+        click(&ctx, &mut s, "Зберегти маршрут")?;
+        assert!(!s.dirty());
+        let mut next = Studio::new();
+        next.files.bookmarks = Bookmarks::open(book)?;
+        next.open_path(file);
+        next.tab = Tab::Links;
+        click(&ctx, &mut next, "Маршрут нитки")?;
+        assert_eq!(next.active_route().map(|r| r.steps.len()), Some(2));
+        assert_eq!(
+            next.active_route().and_then(|r| r.current()),
+            Some((1, (1, 0), 1))
+        );
+        click(&ctx, &mut next, "Забути маршрут…")?;
+        click(&ctx, &mut next, "Так, забути")?;
+        assert!(!next.files.bookmarks.route_path().ok_or("path")?.exists());
+        assert_eq!(next.active_route().map(|r| r.steps.len()), Some(2));
+        assert!(!next.dirty());
+        Ok(())
+    }
+    #[test]
+    fn thread_undo_never_changes_the_drawing_and_revisiting_links_keeps_steps() -> Result<(), String>
+    {
+        use crate::app::tests::{click, frame};
+        let ctx = Context::default();
+        theme::setup(&ctx);
+        let mut s = Studio::new();
+        s.editor.draft = Grid::Free(3, 1);
+        s.editor.create();
+        s.editor.stroke([(0, 0), (1, 0), (2, 0)], Some(1), None);
+        s.editor.finish_stroke();
+        let revision = s.editor.revision;
+        s.tab = Tab::Links;
+        click(&ctx, &mut s, "Маршрут нитки")?;
+        s.undo();
+        assert_eq!(revision, s.editor.revision);
+        let report = s.report.as_mut().ok_or("report")?;
+        report.click(&s.editor, (0, 0));
+        report.click(&s.editor, (2, 0));
+        click(&ctx, &mut s, "Додати перехід")?;
+        assert_eq!(s.history_buttons(), (true, false));
+        s.undo();
+        assert_eq!(s.history_buttons(), (true, true));
+        s.redo();
+        s.tab = Tab::Scheme;
+        frame(&ctx, &mut s, vec![], vec![]);
+        s.tab = Tab::Links;
+        frame(&ctx, &mut s, vec![], vec![]);
+        assert_eq!(s.active_route().map(|r| r.steps.len()), Some(3));
+        assert_eq!(revision, s.editor.revision);
+        s.editor.clear_colors();
+        frame(&ctx, &mut s, vec![], vec![]);
+        assert!(s.active_route().is_none());
+        Ok(())
+    }
 
     #[test]
     fn browse_single_gaps_without_painting_or_losing_the_original_colors() {

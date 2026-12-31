@@ -217,7 +217,7 @@ every point in the selected component and stops at the first painted point
 outside it. Each incoming edge has the same cost for a given destination.
 The inspector retains a preview for one editor revision. Acceptance inserts
 only the missing points via a single Fragment, independent of mirror mode.
-No thread route or proposal is serialized.
+Neither the route nor the suggestion is stored in the project file.
 
 The single-bead scan groups boundary contacts by empty position and
 deduplicates adjacent component IDs. Candidates join at least two components.
@@ -236,3 +236,21 @@ The preview and insertion share a motif cached by selection, palette mode
 and target revision. RGB matching uses the photo sampling distance with
 article codes as a tie breaker. Index mode preserves palette letters.
 Insertion reuses the selection placement and undo logic.
+
+## Manual thread walk
+
+route.rs holds the ordered painted points, visit counts, proposed segment
+and independent undo boundaries for a single drawing revision. Nonadjacent
+clicks reuse Connections::path and require explicit acceptance. Repeated
+visits are valid. No thread capacity, technique or fastening is inferred.
+The inspector keeps this state across tab switches and invalidates it on
+revision changes and document replacement. Copying exports row-local
+one-based positions, including empty sites, and per-point pass numbers.
+
+Explicit local saves write confirmed segments atomically under routes/ in
+the local data directory. The filename uses the same canonical path and
+saved project digest as reading bookmarks. The payload contains integer lattice coordinates in action order and an
+optional weaving cursor. It contains no project names, paths or colors. The reader enforces an 8 MiB
+limit and checks each step against the painted graph before installing the
+whole walk. Reopening the thread panel restores the last saved walk, with
+undo boundaries. Pending suggestions and redo history remain transient.
