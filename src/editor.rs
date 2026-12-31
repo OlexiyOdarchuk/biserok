@@ -270,6 +270,9 @@ impl Editor {
         self.clear_suggestions();
         self.ink = Ink::default();
     }
+    pub fn saved_position(&self) -> Option<u64> {
+        self.ink.saved_position()
+    }
     pub fn finish_stroke(&mut self) -> bool {
         self.ink.finish();
         if let Some(p) = self.pending.take() {

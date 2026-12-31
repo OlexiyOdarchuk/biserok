@@ -27,7 +27,11 @@ Use tempfile to stage and replace files on the destination volume.
 `app/files.rs` uses rfd for native dialogs and directories for the local
 recovery slot. An exclusive file lock protects that slot across instances.
 Recovery reopens as an unnamed, modified drawing. Saving and printing run
-synchronously. A revision counter avoids copying the drawing every frame.
+synchronously. A revision counter schedules recovery checkpoints. Each committed
+edit gets a unique history ID within the document. Undo and redo restore the
+corresponding ID, so returning to the saved step clears the dirty flag even
+though the revision counter advanced. An unfinished stroke is dirty. Saving
+closes it before recording the ID, dimensions and view mode.
 
 `print.rs` uses pdf-writer for vector A4 output and ttf-parser to outline
 Ukrainian headings from the bundled Noto Sans. The key covers the entire

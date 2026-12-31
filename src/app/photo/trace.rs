@@ -160,33 +160,8 @@ mod tests {
 #[cfg(test)]
 mod workflow {
     use super::*;
+    use crate::app::tests::{File, frame};
     use crate::pattern::Grid as Pattern;
-    #[derive(Debug)]
-    struct File(std::path::PathBuf);
-    impl DroppedFile for File {
-        fn path(&self) -> &std::path::Path {
-            &self.0
-        }
-        fn bytes(&self) -> Result<Vec<u8>, String> {
-            std::fs::read(&self.0).map_err(|e| e.to_string())
-        }
-    }
-    fn frame(
-        ctx: &Context,
-        s: &mut Studio,
-        events: Vec<Event>,
-        dropped_files: Vec<DroppedFileHandle>,
-    ) -> FullOutput {
-        let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1050., 680.))),
-            events,
-            dropped_files,
-            ..Default::default()
-        };
-        let mut out = ctx.run_ui(input, |ui| s.show(ui));
-        out.textures_delta.clear();
-        out
-    }
     fn click(ctx: &Context, s: &mut Studio, label: &str) -> Result<(), String> {
         let mut pos = None;
         for _ in 0..5 {

@@ -145,7 +145,10 @@ impl Default for Photo {
     }
 }
 impl Photo {
-    fn request(&mut self, ctx: &Context, file: PathBuf) {
+    pub(super) fn request(&mut self, ctx: &Context, file: PathBuf) {
+        if self.pending.is_some() {
+            return;
+        }
         self.open = true;
         let (tx, rx) = mpsc::channel();
         let context = ctx.clone();
@@ -296,11 +299,6 @@ impl Photo {
         }
     }
     pub(super) fn show(&mut self, ctx: &Context, can_pick: bool) -> Option<Action> {
-        if self.pending.is_none()
-            && let Some(file) = ctx.input(|i| i.raw.dropped_files.first().cloned())
-        {
-            self.request(ctx, file.path().to_owned());
-        }
         if let Some(rx) = &self.pending {
             let ready = match rx.try_recv() {
                 Ok(result) => Some(result),

@@ -73,6 +73,54 @@ impl Studio {
             }
         });
     }
+    fn tool_panel(&mut self, ui: &mut Ui) {
+        let compact = ui.available_height() < 520.;
+        if compact {
+            ui.spacing_mut().item_spacing.y = 3.;
+            ui.spacing_mut().interact_size.y = 25.;
+        }
+        ScrollArea::vertical().show(ui, |ui| {
+            if !compact {
+                ui.add_space(8.);
+            }
+            for (tool, key, label, hint) in super::shortcuts::TOOLS {
+                if !tool.available(self.editor.grid()) {
+                    continue;
+                }
+                let selected = self.tool == tool && self.tab != super::inspect::Tab::Links;
+                let button = if compact {
+                    ui.add_sized(
+                        [ui.available_width(), 25.],
+                        Button::selectable(selected, RichText::new(label).size(12.)),
+                    )
+                } else {
+                    theme::tool(ui, tool, selected, label)
+                };
+                if button
+                    .on_hover_text(format!("{} · {hint}", key.name()))
+                    .clicked()
+                {
+                    self.choose_tool(tool);
+                }
+            }
+            ui.separator();
+            ui.toggle_value(&mut self.editor.mirror, RichText::new("Дзеркало").size(12.))
+                .on_hover_text(
+                    "Малюйте з одного боку осі — олівець і гумка повторять штрих з іншого.",
+                );
+            ui.toggle_value(&mut self.symbols, RichText::new("Літери").size(12.))
+                .on_hover_text(
+                    "F2 · Літери з легенди PDF на бісеринах. Для дрібних бісерин збільште масштаб.",
+                );
+            if ui
+                .toggle_value(&mut self.editor.assist, RichText::new("Підказки").size(12.))
+                .on_hover_text("Продовження візерунка та симетрія")
+                .changed()
+            {
+                self.editor.refresh();
+            }
+        });
+    }
     pub(super) fn panels(&mut self, ui: &mut Ui) {
         Panel::top("header")
             .exact_size(60.)
@@ -141,13 +189,15 @@ impl Studio {
                         if matches!(self.status, ReleaseState::Ready(_)) {
                             ui.strong("Є оновлення").on_hover_text(self.status.hint());
                         }
-                        ui.small(self.file_status());
                         if self.dirty() {
                             let (rect, response) =
                                 ui.allocate_exact_size(Vec2::splat(9.), Sense::hover());
                             ui.painter().circle_filled(rect.center(), 3.5, WINE);
                             response.on_hover_text("Є незбережені зміни");
                         }
+                        let name = self.file_status();
+                        ui.add(Label::new(RichText::new(&name).small()).truncate())
+                            .on_hover_text(name);
                     });
                 });
             });
@@ -244,34 +294,7 @@ impl Studio {
                 .exact_size(96.)
                 .frame(Frame::NONE.fill(Color32::WHITE).inner_margin(8))
                 .show(ui, |ui| {
-                    ScrollArea::vertical().show(ui, |ui| {
-                        ui.add_space(8.);
-                        for (tool,key,label,hint) in super::shortcuts::TOOLS{
-                            if tool.available(self.editor.grid()) && theme::tool(ui,tool,self.tool==tool && self.tab!=super::inspect::Tab::Links,label)
-                                .on_hover_text(format!("{} · {hint}",key.name())).clicked(){
-                                self.choose_tool(tool);
-                            }
-                        }
-                        ui.separator();
-                        ui.toggle_value(
-                            &mut self.editor.mirror,
-                            RichText::new("Дзеркало").size(12.),
-                        )
-                        .on_hover_text(
-                            "Малюйте з одного боку осі — олівець і гумка повторять штрих з іншого.",
-                        );
-                        ui.toggle_value(&mut self.symbols,RichText::new("Літери").size(12.)).on_hover_text("F2 · Літери з легенди PDF на бісеринах. Для дрібних бісерин збільште масштаб.");
-                        if ui
-                            .toggle_value(
-                                &mut self.editor.assist,
-                                RichText::new("Підказки").size(12.),
-                            )
-                            .on_hover_text("Продовження візерунка та симетрія")
-                            .changed()
-                        {
-                            self.editor.refresh();
-                        }
-                    });
+                    self.tool_panel(ui);
                 });
             Panel::right("sidebar")
                 .exact_size(282.)

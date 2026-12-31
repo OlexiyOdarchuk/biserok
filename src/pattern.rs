@@ -168,6 +168,7 @@ pub fn attach(points: &mut BTreeSet<Point>, strands: &Strands) -> bool {
 }
 
 struct Change {
+    state: u64,
     swatch: Option<(usize, crate::palette::Swatch)>,
     paint: Stroke,
     shape: Option<(Grid, Strands)>,
@@ -179,6 +180,7 @@ pub struct Ink {
     pub colors: BTreeMap<Point, usize>,
     pub strands: Strands,
     current: Stroke,
+    next_state: u64,
     history: Vec<Change>,
     future: Vec<Change>,
 }
@@ -214,7 +216,9 @@ impl Ink {
         };
         let old = std::mem::replace(slot, next);
         self.future.clear();
+        self.next_state += 1;
         self.history.push(Change {
+            state: self.next_state,
             swatch: Some((i, old)),
             paint: Stroke::new(),
             shape: None,
@@ -233,12 +237,20 @@ impl Ink {
             .retain(|p, old| self.colors.get(p).copied() != *old);
         if !self.current.is_empty() || shape.is_some() {
             self.future.clear();
+            self.next_state += 1;
             self.history.push(Change {
+                state: self.next_state,
                 swatch: None,
                 paint: std::mem::take(&mut self.current),
                 shape,
             });
         }
+    }
+    // A new edit after undo must never reuse the discarded branch’s id.
+    pub fn saved_position(&self) -> Option<u64> {
+        self.current
+            .is_empty()
+            .then(|| self.history.last().map_or(0, |change| change.state))
     }
     pub fn history_buttons(&self) -> (bool, bool) {
         (

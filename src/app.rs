@@ -118,6 +118,23 @@ impl Studio {
         studio
     }
     fn show(&mut self, ui: &mut Ui) {
+        let dropped = ui.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
+        if !self.help_open
+            && self.trace.is_none()
+            && self.palette_edit.is_none()
+            && !self.files.print_open
+            && let Some(file) = dropped.first()
+        {
+            let path = file.path().to_owned();
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("biser"))
+            {
+                self.open_path(path);
+            } else {
+                self.photo.request(ui.ctx(), path);
+            }
+        }
         let was_blocked = self.help_open || self.trace.is_some();
         if self.trace.is_none() {
             self.help(ui.ctx());
@@ -304,6 +321,90 @@ mod tests {
     use super::theme::COLORS;
     use super::*;
     use crate::{completion, pattern::Grid};
+    #[derive(Debug)]
+    pub(super) struct File(pub(super) std::path::PathBuf);
+    impl DroppedFile for File {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+    pub(super) fn frame(
+        ctx: &Context,
+        s: &mut Studio,
+        events: Vec<Event>,
+        dropped_files: Vec<DroppedFileHandle>,
+    ) -> FullOutput {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1050., 680.))),
+            events,
+            dropped_files,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| s.show(ui));
+        out.textures_delta.clear();
+        out
+    }
+    #[test]
+    fn compact_window_shows_all_drawing_toggles_and_preserves_filename() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut s = Studio::new();
+        let name = "Довга назва силянки на п’ять ярусів.biser";
+        s.files.path = Some(name.into());
+        s.editor.accept();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 460.))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| s.show(ui));
+        out.textures_delta.clear();
+        for label in ["Дзеркало", "Літери", "Підказки"] {
+            assert!(out.shapes.iter().any(|shape|matches!(&shape.shape, Shape::Text(t) if t.galley.text()==label && shape.clip_rect.contains_rect(Rect::from_min_size(t.pos,t.galley.size())))),"{label}");
+        }
+        assert_eq!(s.file_status(), name);
+    }
+    #[test]
+    fn project_drop_opens_once_and_respects_modal_dialogs() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("Схема.BISER");
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut s = Studio::new();
+        let mut e = Editor::demo();
+        e.draft = Grid::Free(14, 15);
+        e.create();
+        std::fs::write(
+            &path,
+            crate::project::Project::capture(&e, &s.sizing, false).encode()?,
+        )?;
+        let drop_file = |s: &mut Studio| {
+            frame(
+                &ctx,
+                s,
+                vec![],
+                vec![std::sync::Arc::new(File(path.clone()))],
+            );
+        };
+        s.files.print_open = true;
+        frame(
+            &ctx,
+            &mut s,
+            vec![],
+            vec![std::sync::Arc::new(File(
+                "assets/brand/biser-ok.png".into(),
+            ))],
+        );
+        assert!(!s.photo.open && s.files.recent.paths.is_empty());
+        s.files.print_open = false;
+        drop_file(&mut s);
+        assert!(s.editor.grid() == &Grid::Free(14, 15));
+        assert!(!s.photo.open && !s.dirty());
+        assert_eq!(s.files.recent.paths, vec![path]);
+        Ok(())
+    }
     #[test]
     fn changing_a_diamond_and_adding_a_tier_undo_before_ink() {
         let mut s = Studio::new();
