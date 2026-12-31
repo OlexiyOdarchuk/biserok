@@ -53,6 +53,52 @@ impl Connections {
     pub fn draw_path(&self, e: &Editor, start: Point, end: Point) -> Option<Vec<Point>> {
         self.route(start, end, |p| e.points().contains(&p))
     }
+    /// Minimize added beads first, then distance. The cost of entering a
+    /// vertex is independent of its predecessor, so the first popped
+    /// neighbor to discover it already offers the cheapest route.
+    pub fn bridge(
+        &self,
+        e: &Editor,
+        starts: impl IntoIterator<Item = Point>,
+        target: impl Fn(Point) -> bool,
+    ) -> Option<Vec<Point>> {
+        use std::{
+            cmp::Reverse,
+            collections::{BinaryHeap, btree_map::Entry},
+        };
+        let mut pending = BinaryHeap::new();
+        let mut previous = BTreeMap::new();
+        for p in starts {
+            if e.colors().contains_key(&p) && previous.insert(p, p).is_none() {
+                pending.push(Reverse((0usize, 0usize, p)));
+            }
+        }
+        while let Some(Reverse((gaps, steps, p))) = pending.pop() {
+            if e.colors().contains_key(&p) && target(p) {
+                let mut route = vec![p];
+                let mut cursor = p;
+                while let Some(&parent) = previous.get(&cursor) {
+                    if parent == cursor {
+                        break;
+                    }
+                    route.push(parent);
+                    cursor = parent;
+                }
+                route.reverse();
+                return Some(route);
+            }
+            self.neighbors(p, |q| {
+                if e.points().contains(&q)
+                    && let Entry::Vacant(entry) = previous.entry(q)
+                {
+                    entry.insert(p);
+                    let extra = usize::from(!e.colors().contains_key(&q));
+                    pending.push(Reverse((gaps + extra, steps + 1, q)));
+                }
+            });
+        }
+        None
+    }
     fn route(&self, start: Point, end: Point, valid: impl Fn(Point) -> bool) -> Option<Vec<Point>> {
         use std::collections::{VecDeque, btree_map::Entry};
         if !valid(start) || !valid(end) {
@@ -100,6 +146,39 @@ pub fn groups(editor: &Editor) -> Vec<BTreeSet<Point>> {
 mod tests {
     use super::*;
     use crate::pattern::HALF;
+
+    #[test]
+    fn bridge_prefers_one_gap_on_a_detour_to_three_on_the_direct_line() {
+        let mut e = Editor::demo();
+        e.draft = Grid::Free(5, 2);
+        e.create();
+        e.stroke(
+            [(0, 0), (0, 1), (1, 1), (3, 1), (4, 1), (4, 0)],
+            Some(1),
+            None,
+        );
+        let graph = Connections::new(&e);
+        let route = graph.bridge(&e, [(0, 0)], |p| p == (4, 0));
+        assert_eq!(
+            route,
+            Some(vec![(0, 0), (0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (4, 0)])
+        );
+        assert_eq!(graph.bridge(&e, [(2, 0)], |_| true), None);
+        assert_eq!(graph.bridge(&e, [(0, 0)], |p| p == (5, 0)), None);
+    }
+    #[test]
+    fn nearest_bridge_starts_at_the_boundary_and_uses_mesh_edges() {
+        let mut e = Editor::demo();
+        e.draft = Grid::uniform(2, 1, 3);
+        e.create();
+        let a = (3 * HALF / 2, 1);
+        let b = (5 * HALF / 2, 1);
+        e.stroke([(HALF, 0), a, b], Some(1), None);
+        assert_eq!(
+            Connections::new(&e).bridge(&e, [(HALF, 0), a], |p| p == b),
+            Some(vec![a, (2 * HALF, 2), b])
+        );
+    }
     #[test]
     fn drawing_can_follow_unpainted_edges_and_strands_without_changing_inspection() {
         let mut e = Editor::demo();

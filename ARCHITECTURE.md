@@ -208,3 +208,13 @@ parabolic offset. Rendering and pointer inversion use the same offset.
 Growing upward translates ink and retains turn beads at the neckline.
 Fringe generation uses last-tier tips only and skips existing strands.
 Each operation records one geometry and color change without a format bump.
+
+## Connection proposals
+
+For disconnected painted endpoints, Connections::bridge runs Dijkstra
+with lexicographic costs (empty positions, steps). Automatic search seeds
+every point in the selected component and stops at the first painted point
+outside it. Each incoming edge has the same cost for a given destination.
+The inspector retains a preview for one editor revision. Acceptance inserts
+only the missing points via a single Fragment, independent of mirror mode.
+No thread route or proposal is serialized.

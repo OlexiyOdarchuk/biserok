@@ -136,10 +136,10 @@ impl Studio {
         }
         self.color = index;
         self.trim = false;
-        if !matches!(self.tool, Tool::Strand | Tool::Line | Tool::Fill) {
+        if self.tab != super::inspect::Tab::Links
+            && !matches!(self.tool, Tool::Strand | Tool::Line | Tool::Fill)
+        {
             self.choose_tool(Tool::Draw);
-        } else if self.tab == super::inspect::Tab::Links {
-            self.tab = Default::default();
         }
     }
     pub(super) fn shortcuts(&mut self, ui: &Ui) {

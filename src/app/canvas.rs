@@ -370,10 +370,15 @@ impl Studio {
         }
         if inspecting {
             if let Some(report) = &self.report {
-                report.overlay(&painter, radius, |p| {
-                    let (x, y) = layout.place(p);
-                    origin + vec2(x, y) * step
-                });
+                report.overlay(
+                    &painter,
+                    radius,
+                    palette.get(self.color).copied().unwrap_or(WINE),
+                    |p| {
+                        let (x, y) = layout.place(p);
+                        origin + vec2(x, y) * step
+                    },
+                );
             }
             return;
         }
