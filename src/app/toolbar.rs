@@ -1,8 +1,5 @@
 use super::Studio;
-use super::{
-    ReleaseState, Tool,
-    theme::{self, *},
-};
+use super::theme::{self, *};
 use crate::{completion, pattern::Grid};
 use eframe::egui::*;
 impl Studio {
@@ -73,6 +70,54 @@ impl Studio {
             }
         });
     }
+    fn tool_panel(&mut self, ui: &mut Ui) {
+        let compact = ui.available_height() < 570.;
+        if compact {
+            ui.spacing_mut().item_spacing.y = 2.;
+            ui.spacing_mut().interact_size.y = 25.;
+        }
+        ScrollArea::vertical().show(ui, |ui| {
+            if !compact {
+                ui.add_space(8.);
+            }
+            for (tool, key, label, hint) in super::shortcuts::TOOLS {
+                if !tool.available(self.editor.grid()) {
+                    continue;
+                }
+                let selected = self.tool == tool && self.tab != super::inspect::Tab::Links;
+                let button = if compact {
+                    ui.add_sized(
+                        [ui.available_width(), 25.],
+                        Button::selectable(selected, RichText::new(label).size(12.)),
+                    )
+                } else {
+                    theme::tool(ui, tool, selected, label)
+                };
+                if button
+                    .on_hover_text(format!("{} · {hint}", key.name()))
+                    .clicked()
+                {
+                    self.choose_tool(tool);
+                }
+            }
+            ui.separator();
+            ui.toggle_value(&mut self.editor.mirror, RichText::new("Дзеркало").size(12.))
+                .on_hover_text(
+                    "Малюйте з одного боку осі — олівець і гумка повторять штрих з іншого.",
+                );
+            ui.toggle_value(&mut self.symbols, RichText::new("Літери").size(12.))
+                .on_hover_text(
+                    "F2 · Літери з легенди PDF на бісеринах. Для дрібних бісерин збільште масштаб.",
+                );
+            if ui
+                .toggle_value(&mut self.editor.assist, RichText::new("Підказки").size(12.))
+                .on_hover_text("Продовження візерунка та симетрія")
+                .changed()
+            {
+                self.editor.refresh();
+            }
+        });
+    }
     pub(super) fn panels(&mut self, ui: &mut Ui) {
         Panel::top("header")
             .exact_size(60.)
@@ -91,17 +136,40 @@ impl Studio {
                     if ui.available_width() > 730. {
                         ui.toggle_value(&mut self.photo.open, "Фото");
                     }
+                    if ui
+                        .add_enabled(!self.editor.previewing(), Button::new("По рядах"))
+                        .on_hover_text("Читання без редагування · F6")
+                        .clicked()
+                    {
+                        self.start_guide();
+                        ui.ctx().request_repaint();
+                    }
+                    if ui.available_width() > 495.
+                        && ui
+                            .toggle_value(&mut self.curved, "Дуга")
+                            .on_hover_text("F4 · Підняти краї схеми")
+                            .changed()
+                    {
+                        self.fit();
+                    }
                     ui.separator();
-                    ui.label(match self.editor.draft {
-                        Grid::Tiers(..) => "Силянка",
-                        Grid::Free(..) => "Вільна",
-                        Grid::Loom(..) => "Гердан",
-                    });
-                    if ui.button("Скасувати").on_hover_text("Ctrl+Z").clicked() {
+                    if ui.available_width() > 590. {
+                        ui.label(match self.editor.draft {
+                            Grid::Tiers(..) => "Силянка",
+                            Grid::Free(..) => "Вільна",
+                            Grid::Loom(..) => "Гердан",
+                        });
+                    }
+                    let (undo, redo) = self.history_buttons();
+                    if ui
+                        .add_enabled(undo, Button::new("Скасувати"))
+                        .on_hover_text("Ctrl+Z")
+                        .clicked()
+                    {
                         self.undo();
                     }
                     if ui
-                        .button("Повернути")
+                        .add_enabled(redo, Button::new("Повернути"))
                         .on_hover_text("Ctrl+Y або Ctrl+Shift+Z")
                         .clicked()
                     {
@@ -109,22 +177,38 @@ impl Studio {
                     }
                     ui.toggle_value(&mut self.panels, "Панелі")
                         .on_hover_text("Tab");
+                    if ui.available_width() > 340.
+                        && ui
+                            .button("Довідка")
+                            .on_hover_text("F1 · Інструменти та клавіші")
+                            .clicked()
+                    {
+                        self.help_open = true;
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.hyperlink_to(
                             format!("v{}", env!("CARGO_PKG_VERSION")),
                             "https://github.com/OlexiyOdarchuk/biserok/releases",
                         )
                         .on_hover_text(self.status.hint());
-                        if matches!(self.status, ReleaseState::Ready(_)) {
-                            ui.strong("Є оновлення").on_hover_text(self.status.hint());
+                        if self.status.ready()
+                            && self.status.later
+                            && ui
+                                .button("Оновити")
+                                .on_hover_text(self.status.hint())
+                                .clicked()
+                        {
+                            self.status.later = false;
                         }
-                        ui.small(self.file_status());
                         if self.dirty() {
                             let (rect, response) =
                                 ui.allocate_exact_size(Vec2::splat(9.), Sense::hover());
                             ui.painter().circle_filled(rect.center(), 3.5, WINE);
                             response.on_hover_text("Є незбережені зміни");
                         }
+                        let name = self.file_status();
+                        ui.add(Label::new(RichText::new(&name).small()).truncate())
+                            .on_hover_text(name);
                     });
                 });
             });
@@ -138,16 +222,30 @@ impl Studio {
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.menu_button(
-                        bold(&format!("Палітра · {}", COLORS.len()), 14.),
+                        bold(&format!("Палітра · {}", self.editor.palette().0.len()), 14.),
                         |ui| {
                             ui.label("Оберіть колір");
                             palette_grid(ui, self);
+                            if ui
+                                .add_enabled(
+                                    !self.editor.previewing(),
+                                    Button::new("Редагувати колір…"),
+                                )
+                                .clicked()
+                            {
+                                self.edit_color(self.color);
+                                ui.close();
+                            }
                         },
                     );
-                    let slots =
-                        (((ui.available_width() - 240.) / 40.).floor() as usize).clamp(1, 8);
+                    let slots = 8;
                     let first = self.color / slots * slots;
-                    for (i, c) in COLORS.iter().enumerate().skip(first).take(slots) {
+                    for (i, c) in swatches(&self.editor)
+                        .iter()
+                        .enumerate()
+                        .skip(first)
+                        .take(slots)
+                    {
                         let (rect, response) =
                             ui.allocate_exact_size(Vec2::splat(32.), Sense::click());
                         let response = response.on_hover_text(format!(
@@ -173,14 +271,20 @@ impl Studio {
                         if self.color == i || response.hovered() {
                             p.circle_stroke(rect.center(), 16., Stroke::new(2., WINE));
                         }
-                        if response.clicked() {
-                            self.color = i;
-                            if self.tool != Tool::Strand {
-                                self.tool = Tool::Draw;
-                            } else {
-                                self.trim = false;
-                            }
+                        if response.secondary_clicked() && !self.editor.previewing() {
+                            self.edit_color(i);
                         }
+                        if response.clicked() {
+                            self.choose_color(i);
+                        }
+                    }
+                    if ui.available_width() > 365.
+                        && ui
+                            .add_enabled(!self.editor.previewing(), Button::new("Змінити колір"))
+                            .on_hover_text("RGB, HEX, артикул та заміна · права кнопка на кольорі")
+                            .clicked()
+                    {
+                        self.edit_color(self.color);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("Підігнати").clicked() {
@@ -201,40 +305,13 @@ impl Studio {
                 .exact_size(96.)
                 .frame(Frame::NONE.fill(Color32::WHITE).inner_margin(8))
                 .show(ui, |ui| {
-                    ui.add_space(8.);
-                    for (tool, label) in [
-                        (Tool::Draw, "Олівець"),
-                        (Tool::Erase, "Гумка"),
-                        (Tool::Pick, "Піпетка"),
-                        (Tool::Select, "Виділити"),
-                        (Tool::Strand, "Низка"),
-                        (Tool::Pan, "Рука"),
-                    ] {
-                        if tool == Tool::Strand && !matches!(self.editor.grid(), Grid::Tiers(..)) {
-                            continue;
-                        }
-                        if theme::tool(ui, tool, self.tool == tool, label).clicked() {
-                            self.tool = tool;
-                        }
-                    }
-                    ui.separator();
-                    ui.toggle_value(&mut self.editor.mirror, RichText::new("Дзеркало").size(12.))
-                        .on_hover_text(
-                            "Малюйте з одного боку осі — олівець і гумка повторять штрих з іншого.",
-                        );
-                    if ui
-                        .toggle_value(&mut self.editor.assist, RichText::new("Підказки").size(12.))
-                        .on_hover_text("Продовження візерунка та симетрія")
-                        .changed()
-                    {
-                        self.editor.refresh();
-                    }
+                    self.tool_panel(ui);
                 });
             Panel::right("sidebar")
                 .exact_size(282.)
                 .frame(Frame::NONE.fill(Color32::WHITE).inner_margin(14))
                 .show(ui, |ui| {
-                    ScrollArea::vertical().show(ui, |ui| self.settings(ui));
+                    self.settings(ui);
                 });
         }
     }
@@ -245,7 +322,7 @@ fn palette_grid(ui: &mut Ui, studio: &mut Studio) {
         .num_columns(4)
         .spacing([6., 6.])
         .show(ui, |ui| {
-            for (i, &c) in COLORS.iter().enumerate() {
+            for (i, &c) in swatches(&studio.editor).iter().enumerate() {
                 let text = char::from(b'A' + i as u8).to_string();
                 let ink = if c.intensity() > 0.55 {
                     Color32::BLACK
@@ -263,12 +340,7 @@ fn palette_grid(ui: &mut Ui, studio: &mut Studio) {
                     .on_hover_text(format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b()))
                     .clicked()
                 {
-                    studio.color = i;
-                    if studio.tool != Tool::Strand {
-                        studio.tool = Tool::Draw;
-                    } else {
-                        studio.trim = false;
-                    }
+                    studio.choose_color(i);
                     ui.close();
                 }
                 if i % 4 == 3 {

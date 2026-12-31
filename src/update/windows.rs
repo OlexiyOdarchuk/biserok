@@ -1,4 +1,5 @@
 use super::{candidate, verified};
+use crate::app::UpdateEvent;
 use std::{
     env, fs,
     io::Read,
@@ -66,7 +67,7 @@ fn fetch(agent: &ureq::Agent, url: String, limit: u64) -> Result<Vec<u8>> {
         .read_to_vec()?)
 }
 
-fn check() -> Result<Option<String>> {
+fn check(report: impl Fn(UpdateEvent)) -> Result<Option<String>> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(90)))
         .build()
@@ -81,8 +82,22 @@ fn check() -> Result<Option<String>> {
     };
     let version = next.to_string();
     let url = format!("{BASE}/download/v{version}");
+    report(UpdateEvent::Progress {
+        version: version.clone(),
+        bytes: 0,
+        total: None,
+    });
     let sig = fetch(&agent, format!("{url}/BiserOK.sig"), 64)?;
-    let exe = fetch(&agent, format!("{url}/BiserOK.exe"), MAX)?;
+    let mut response = agent.get(format!("{url}/BiserOK.exe")).call()?;
+    let total = response.body().content_length();
+    let exe = super::read_package(response.body_mut().as_reader(), MAX, total, |bytes| {
+        report(UpdateEvent::Progress {
+            version: version.clone(),
+            bytes,
+            total,
+        });
+    })?;
+    report(UpdateEvent::Verifying(version.clone()));
     if !verified(KEY, &version, &exe, &sig) {
         return Err("untrusted package".into());
     }
@@ -105,9 +120,13 @@ pub fn start(ctx: eframe::egui::Context) -> crate::app::UpdateWorker {
     let _worker = std::thread::Builder::new()
         .name("updates".into())
         .spawn(move || {
-            let status = check().map_err(|error| error.to_string());
-            let _ = tx.send(status);
-            ctx.request_repaint();
+            let report = |event| {
+                if tx.send(event).is_ok() {
+                    ctx.request_repaint();
+                }
+            };
+            let status = check(report).map_err(|error| error.to_string());
+            report(UpdateEvent::Finished(status));
         });
     rx
 }

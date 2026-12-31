@@ -1,26 +1,37 @@
 //! Desktop view and input routing. Editing commands live in editor.
 mod canvas;
 mod construction;
+mod figures;
 mod files;
+mod fringe;
+mod guide;
+mod inspect;
+mod materials;
+mod palette;
 mod photo;
 mod recent;
 mod release;
 mod selection;
+mod shortcuts;
 mod sizing;
 mod theme;
 mod toolbar;
-mod welcome;
 use crate::editor::Editor;
 use crate::project::Sizing;
 use eframe::egui::*;
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub(crate) use release::Event as UpdateEvent;
 use release::ReleaseState;
 pub(crate) use release::UpdateWorker;
+pub(crate) type Restart = std::sync::Arc<std::sync::atomic::AtomicBool>;
 
 use theme::PAPER;
 pub(crate) use theme::setup;
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tool {
+    Line,
+    Fill,
     Draw,
     Erase,
     Pick,
@@ -31,16 +42,21 @@ enum Tool {
 
 pub(crate) struct Studio {
     editor: Editor,
+    guide: guide::Guide,
     files: files::Files,
     logo: Option<TextureHandle>,
     photo: photo::Photo,
+    trace: Option<photo::trace::Trace>,
+    palette_edit: Option<palette::Draft>,
     log_open: bool,
-    intro: Option<welcome::Welcome>,
+    help_open: bool,
     status: ReleaseState,
+    restart: Restart,
     sizing: Sizing,
-    preview: Option<canvas::Preview>,
+    preview: Option<crate::editor::resize::Preview>,
     construction: construction::History,
     strand_count: u16,
+    fringe: fringe::Settings,
     trim: bool,
     selection: selection::Selection,
     tool: Tool,
@@ -49,26 +65,40 @@ pub(crate) struct Studio {
     zoom: f32,
     pan: Vec2,
     panels: bool,
-    materials: bool,
+    symbols: bool,
+    rulers: bool,
+    tab: inspect::Tab,
+    report: Option<inspect::Report>,
+    reserve: u8,
+    show_unused: bool,
+    material_query: String,
+    highlight_color: bool,
+    copied_until: Option<f64>,
     last: Option<Pos2>,
+    figures: figures::Figures,
 }
 impl Studio {
     fn new() -> Self {
         Self {
             editor: Editor::demo(),
+            guide: Default::default(),
             files: files::Files {
                 saved: Some((0, Sizing::default(), false)),
                 ..Default::default()
             },
             logo: None,
+            palette_edit: None,
             photo: Default::default(),
+            trace: None,
             log_open: false,
-            intro: None,
-            status: ReleaseState::Manual,
+            help_open: false,
+            status: ReleaseState::new(None),
+            restart: Default::default(),
             sizing: Sizing::default(),
             preview: None,
             construction: Default::default(),
             strand_count: 3,
+            fringe: Default::default(),
             trim: false,
             selection: Default::default(),
             tool: Tool::Draw,
@@ -77,16 +107,29 @@ impl Studio {
             curved: false,
             pan: Vec2::ZERO,
             panels: true,
-            materials: false,
+            symbols: false,
+            rulers: false,
+            tab: Default::default(),
+            report: None,
+            reserve: 0,
+            show_unused: false,
+            material_query: String::new(),
+            highlight_color: false,
+            copied_until: None,
             last: None,
+            figures: Default::default(),
         }
     }
 
-    pub(crate) fn with_window(logo: TextureHandle, worker: Option<UpdateWorker>) -> Self {
+    pub(crate) fn with_window(
+        logo: TextureHandle,
+        worker: Option<UpdateWorker>,
+        restart: Restart,
+    ) -> Self {
         let mut studio = Self {
             logo: Some(logo),
-            intro: welcome::Welcome::start(),
-            status: worker.map_or(ReleaseState::Manual, ReleaseState::Checking),
+            status: ReleaseState::new(worker),
+            restart,
             ..Self::new()
         };
         if let Err(e) = studio.recover() {
@@ -95,15 +138,44 @@ impl Studio {
         studio
     }
     fn show(&mut self, ui: &mut Ui) {
-        if let Some(intro) = &mut self.intro {
-            if intro.show(ui) {
-                return;
+        let dropped = ui.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
+        if !self.help_open
+            && self.trace.is_none()
+            && self.palette_edit.is_none()
+            && !self.files.print_open
+            && let Some(file) = dropped.first()
+        {
+            let path = file.path().to_owned();
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("biser"))
+            {
+                self.open_path(path);
+            } else {
+                self.photo.request(ui.ctx(), path);
             }
-            self.intro = None;
-            ui.ctx().request_repaint();
         }
-        self.status.poll();
-        self.photo.show(ui.ctx());
+        let was_blocked = self.help_open || self.trace.is_some();
+        if self.trace.is_none() {
+            self.help(ui.ctx());
+        }
+        self.trace_dialog(ui.ctx());
+        let blocked = was_blocked || self.help_open;
+        self.color_dialog(ui.ctx());
+        self.update_banner(ui);
+        let can_pick = !self.editor.previewing()
+            && self.palette_edit.is_none()
+            && !self.guide.active
+            && !self.files.print_open
+            && !blocked;
+        if self.trace.is_none()
+            && let Some(action) = self.photo.show(ui.ctx(), can_pick)
+        {
+            match action {
+                photo::Action::Pick(rgb) => self.sample_color(rgb),
+                photo::Action::Trace => self.preview_photo(ui.ctx()),
+            }
+        }
         if self.log_open {
             Window::new("Журнал подій")
                 .open(&mut self.log_open)
@@ -135,6 +207,20 @@ impl Studio {
                         });
                 });
         }
+        if !blocked
+            && !self.guide.active
+            && !self.files.print_open
+            && self.palette_edit.is_none()
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F6))
+        {
+            self.start_guide();
+        }
+        if self.guide.active {
+            self.read_rows(ui);
+            self.file_events(ui);
+            return;
+        }
         if self.selection.revision != self.editor.revision
             || self.editor.previewing()
             || self.tool != Tool::Select
@@ -142,8 +228,15 @@ impl Studio {
             self.selection.cancel();
             self.selection.revision = self.editor.revision;
         }
-        if !ui.ctx().egui_wants_keyboard_input() && !self.files.print_open {
-            self.selection_keys(ui);
+        if !blocked
+            && !ui.ctx().egui_wants_keyboard_input()
+            && !self.files.print_open
+            && self.palette_edit.is_none()
+        {
+            self.shortcuts(ui);
+            if self.tab != inspect::Tab::Links {
+                self.selection_keys(ui);
+            }
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab)) {
                 ui.memory_mut(|memory| memory.move_focus(FocusDirection::None));
                 if self.editor.hints().is_empty() {
@@ -154,6 +247,10 @@ impl Studio {
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 self.editor.dismiss();
+                self.figures.cancel();
+                if self.tab == inspect::Tab::Links {
+                    self.tab = Default::default();
+                }
                 self.selection.cancel();
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Space)) {
@@ -170,11 +267,35 @@ impl Studio {
             }
         }
         self.panels(ui);
+        if self.tab != inspect::Tab::Links {
+            self.report = None;
+        }
+        if self.tool != Tool::Line
+            || self.editor.previewing()
+            || self.selection.revision != self.editor.revision
+        {
+            self.figures.cancel();
+        }
         CentralPanel::default()
             .frame(Frame::NONE.fill(PAPER))
             .show(ui, |ui| {
                 if self.editor.previewing() {
                     self.editor.dismiss();
+                } else if self.tab == inspect::Tab::Links {
+                    self.editor.dismiss();
+                    ui.small("Огляд зв’язків · виберіть дві бісерини · Esc повертає до схеми");
+                } else if self.tool == Tool::Line {
+                    self.editor.dismiss();
+                    self.figures.bar(ui, &self.editor);
+                } else if self.tool == Tool::Fill {
+                    self.editor.dismiss();
+                    ui.small(
+                        if matches!(self.editor.grid(), crate::pattern::Grid::Tiers(..)) {
+                            "Заливка за кольором уздовж ромбів, перемичок і низок"
+                        } else {
+                            "Клацніть ділянку для заливки · сусідні клітинки одного кольору"
+                        },
+                    );
                 } else if self.tool == Tool::Strand {
                     self.editor.dismiss();
                     ui.horizontal_wrapped(|ui| {
@@ -182,6 +303,7 @@ impl Studio {
                         ui.add(DragValue::new(&mut self.strand_count).range(1..=100));
                         ui.label("шт.");
                         ui.toggle_value(&mut self.trim, "Зняти одну");
+                        self.fringe_menu(ui);
                         ui.small("Клацніть нижню бісерину силянки");
                     });
                 } else if self.tool == Tool::Select {
@@ -213,6 +335,90 @@ mod tests {
     use super::theme::COLORS;
     use super::*;
     use crate::{completion, pattern::Grid};
+    #[derive(Debug)]
+    pub(super) struct File(pub(super) std::path::PathBuf);
+    impl DroppedFile for File {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+    pub(super) fn frame(
+        ctx: &Context,
+        s: &mut Studio,
+        events: Vec<Event>,
+        dropped_files: Vec<DroppedFileHandle>,
+    ) -> FullOutput {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1050., 680.))),
+            events,
+            dropped_files,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| s.show(ui));
+        out.textures_delta.clear();
+        out
+    }
+    #[test]
+    fn compact_window_shows_all_drawing_toggles_and_preserves_filename() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut s = Studio::new();
+        let name = "Довга назва силянки на п’ять ярусів.biser";
+        s.files.path = Some(name.into());
+        s.editor.accept();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 460.))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| s.show(ui));
+        out.textures_delta.clear();
+        for label in ["Дзеркало", "Літери", "Підказки"] {
+            assert!(out.shapes.iter().any(|shape|matches!(&shape.shape, Shape::Text(t) if t.galley.text()==label && shape.clip_rect.contains_rect(Rect::from_min_size(t.pos,t.galley.size())))),"{label}");
+        }
+        assert_eq!(s.file_status(), name);
+    }
+    #[test]
+    fn project_drop_opens_once_and_respects_modal_dialogs() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("Схема.BISER");
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut s = Studio::new();
+        let mut e = Editor::demo();
+        e.draft = Grid::Free(14, 15);
+        e.create();
+        std::fs::write(
+            &path,
+            crate::project::Project::capture(&e, &s.sizing, false).encode()?,
+        )?;
+        let drop_file = |s: &mut Studio| {
+            frame(
+                &ctx,
+                s,
+                vec![],
+                vec![std::sync::Arc::new(File(path.clone()))],
+            );
+        };
+        s.files.print_open = true;
+        frame(
+            &ctx,
+            &mut s,
+            vec![],
+            vec![std::sync::Arc::new(File(
+                "assets/brand/biser-ok.png".into(),
+            ))],
+        );
+        assert!(!s.photo.open && s.files.recent.paths.is_empty());
+        s.files.print_open = false;
+        drop_file(&mut s);
+        assert!(s.editor.grid() == &Grid::Free(14, 15));
+        assert!(!s.photo.open && !s.dirty());
+        assert_eq!(s.files.recent.paths, vec![path]);
+        Ok(())
+    }
     #[test]
     fn changing_a_diamond_and_adding_a_tier_undo_before_ink() {
         let mut s = Studio::new();
@@ -240,6 +446,91 @@ mod tests {
         assert!(s.editor.revision > 0);
         s.redo();
         assert!(s.editor.draft == initial);
+    }
+    #[test]
+    fn right_click_opens_color_editor_and_escape_dismisses_it() -> Result<(), &'static str> {
+        let mut studio = Studio::new();
+        let ctx = Context::default();
+        theme::setup(&ctx);
+        let frame = |studio: &mut Studio, events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1140., 720.))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| studio.show(ui));
+            out.textures_delta.clear();
+            out
+        };
+        let out = frame(&mut studio, vec![]);
+        let pos = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Circle(c) if c.fill == COLORS[3] && c.center.y > 650. => Some(c.center),
+                _ => None,
+            })
+            .ok_or("quick palette")?;
+        for pressed in [true, false] {
+            frame(
+                &mut studio,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Secondary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(studio.palette_edit.is_some());
+        for _ in 0..3 {
+            frame(&mut studio, vec![]);
+        }
+        assert!(studio.palette_edit.is_some());
+        frame(
+            &mut studio,
+            vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(studio.palette_edit.is_none());
+        Ok(())
+    }
+    #[test]
+    fn apply_and_cancel_remain_visible_with_twelve_tiers() {
+        let mut s = Studio::new();
+        s.editor.draft = Grid::uniform(9, 12, 4);
+        let ctx = Context::default();
+        theme::setup(&ctx);
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(860., 500.))),
+                    ..Default::default()
+                },
+                |ui| s.show(ui),
+            );
+            out.textures_delta.clear();
+        }
+        let mut out = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(860., 500.))),
+                ..Default::default()
+            },
+            |ui| s.show(ui),
+        );
+        out.textures_delta.clear();
+        for title in ["Додати до малюнка", "Повернутися до малюнка"]
+        {
+            assert!(out.shapes.iter().any(|s|matches!(&s.shape,Shape::Text(t) if t.galley.text()==title && s.clip_rect.contains(t.pos) && t.pos.y<415.)), "{title}");
+        }
     }
     #[test]
     fn laptop_layout_renders_beads_and_accepts_a_click() {

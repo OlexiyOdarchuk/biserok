@@ -1,14 +1,20 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_ref_ptr)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod app;
+mod brush;
 mod completion;
+mod connections;
 mod diagnostics;
 mod editor;
 mod layout;
+mod materials;
 mod motif;
+mod palette;
 mod pattern;
+mod png;
 mod print;
 mod project;
+mod rows;
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 mod update;
 use eframe::egui::{ColorImage, TextureOptions, ViewportBuilder};
@@ -30,6 +36,8 @@ fn main() -> eframe::Result {
             .with_min_inner_size([760., 460.]),
         ..Default::default()
     };
+    let restart = app::Restart::default();
+    let requested = std::sync::Arc::clone(&restart);
     eframe::run_native(
         "БісерОК",
         options,
@@ -42,7 +50,15 @@ fn main() -> eframe::Result {
             let logo = cc
                 .egui_ctx
                 .load_texture("biser-ok", logo, TextureOptions::LINEAR);
-            Ok(Box::new(app::Studio::with_window(logo, worker)))
+            Ok(Box::new(app::Studio::with_window(logo, worker, requested)))
         }),
-    )
+    )?;
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if restart.load(std::sync::atomic::Ordering::Acquire) && !update::windows::launch_cached() {
+        rfd::MessageDialog::new()
+            .set_title("БісерОК")
+            .set_description("Оновлення не вдалося запустити. Відкрийте БісерОК знову.")
+            .show();
+    }
+    Ok(())
 }

@@ -1,5 +1,6 @@
-use super::Studio;
-use super::theme::{COLORS, LINE, MUTED, WINE, bold};
+use super::theme::{MUTED, WINE, bold};
+use super::{Studio, inspect::Tab};
+use crate::editor::resize::Action;
 use crate::pattern::{Grid, Tier};
 use eframe::egui::{self, *};
 #[derive(Default)]
@@ -31,6 +32,14 @@ impl Studio {
             self.editor.draft = grid;
         }
         self.curved = curved;
+    }
+    pub(super) fn history_buttons(&mut self) -> (bool, bool) {
+        self.sync_construction_history();
+        let (undo, redo) = self.editor.history_buttons();
+        (
+            undo || self.editor.previewing() || !self.construction.past.is_empty(),
+            (!self.editor.previewing() && redo) || !self.construction.future.is_empty(),
+        )
     }
     pub(super) fn undo(&mut self) {
         self.sync_construction_history();
@@ -64,33 +73,44 @@ impl Studio {
 
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.materials, false, "Схема");
-            ui.selectable_value(&mut self.materials, true, "Матеріали");
+            ui.spacing_mut().item_spacing.x = 3.;
+            ui.selectable_value(&mut self.tab, Tab::Scheme, "Схема");
+            ui.selectable_value(&mut self.tab, Tab::Materials, "Матеріали");
+            if ui
+                .selectable_value(&mut self.tab, Tab::Links, "Зв’язки")
+                .clicked()
+            {
+                self.selection.cancel();
+                self.figures.cancel();
+                self.fit();
+            }
         });
         ui.separator();
-        if self.materials {
-            for (i, c) in COLORS.iter().enumerate() {
-                let n = self.editor.colors().values().filter(|&&v| v == i).count();
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(19.), Sense::hover());
-                    ui.painter()
-                        .circle(rect.center(), 8., *c, Stroke::new(1., LINE));
-                    ui.monospace(format!(
-                        "{}  #{:02X}{:02X}{:02X}",
-                        char::from(b'A' + i as u8),
-                        c.r(),
-                        c.g(),
-                        c.b()
-                    ));
-                    ui.label(format!("{n} шт."));
-                });
-            }
-            ui.label(format!(
-                "Порожніх місць   {}",
-                self.editor.points().len() - self.editor.colors().len()
-            ));
+        if self.tab == Tab::Links {
+            self.inspect_links(ui);
             return;
         }
+        if self.tab == Tab::Materials {
+            self.material_panel(ui);
+            return;
+        }
+        let controls_height = if self.editor.previewing() { 128. } else { 64. };
+        let height = (ui.available_height() - controls_height).max(60.);
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), height),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ScrollArea::vertical()
+                    .id_salt("construction")
+                    .max_height(height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.parameters(ui));
+            },
+        );
+        ui.separator();
+        self.construction_actions(ui);
+    }
+    fn parameters(&mut self, ui: &mut Ui) {
         let mut draft = self.editor.draft.clone();
         let mut curved = self.curved;
         ui.add_space(4.);
@@ -126,8 +146,9 @@ impl Studio {
                 ui.end_row();
             };
             match &mut draft {
-                Grid::Tiers(w, _) => {
-                    field("Ромбів у ряду", w, 60, 1);
+                Grid::Tiers(w, tiers) => {
+                    let (min, max) = Tier::neck_range(tiers);
+                    field("Ромбів угорі", w, max, min);
                 }
                 Grid::Loom(w, h) | Grid::Free(w, h) => {
                     field("Стовпців", w, 300, 1);
@@ -135,7 +156,7 @@ impl Studio {
                 }
             }
         });
-        if matches!(draft, Grid::Tiers(..)) {
+        {
             ui.horizontal(|ui| {
                 ui.label("Вигляд");
                 let flat = ui.selectable_value(&mut curved, false, "Прямо").changed();
@@ -148,10 +169,27 @@ impl Studio {
                 }
             });
         }
+        let mesh = matches!(draft, Grid::Tiers(..));
+        if ui
+            .add_enabled(
+                self.editor.can_grow_top() && draft == self.editor.draft,
+                Button::new(if mesh {
+                    "+ Ярус угорі"
+                } else {
+                    "+ Ряд угорі"
+                }),
+            )
+            .on_hover_text("Зсунути малюнок униз, зберігши кольори й низки")
+            .clicked()
+            && self.editor.grow_top()
+        {
+            self.fit();
+            return;
+        }
         if matches!(draft, Grid::Free(..)) {
             ui.small("Наносьте бісерини довільно. Порожні місця видно лише під курсором.");
         }
-        if let Grid::Tiers(_, rows) = &mut draft {
+        if let Grid::Tiers(neck, rows) = &mut draft {
             if let Some(top) = rows.first_mut() {
                 ui.horizontal(|ui| {
                     ui.label("Розворот угорі");
@@ -217,29 +255,55 @@ impl Studio {
                     }
                 });
             if let Some(i) = remove {
-                rows.remove(i);
-                if let Some(t) = rows.first_mut() {
-                    t.bridge = 0;
-                    t.turn = 0;
-                }
+                remove_tier(rows, i, neck);
             }
             ui.horizontal(|ui| {
+                let pairs = rows.last().map_or(0, |t| t.pairs);
                 let size = rows.last().map_or(5, |t| t.size);
                 if ui
                     .add_enabled(rows.len() < 12, Button::new("+ Ярус"))
                     .on_hover_text("Повторити розмір останнього ярусу")
                     .clicked()
                 {
-                    rows.push(Tier::new(size, 0));
+                    rows.push(Tier {
+                        pairs,
+                        ..Tier::new(size, 0)
+                    });
                 }
                 if ui
                     .add_enabled(rows.len() < 12 && size < 19, Button::new("+ Ширший ярус"))
                     .on_hover_text("Додати більші ромби знизу без зміни вигляду")
                     .clicked()
                 {
-                    rows.push(Tier::new(size + 2, 0));
+                    rows.push(Tier {
+                        pairs,
+                        ..Tier::new(size + 2, 0)
+                    });
                 }
             });
+            if rows.len() > 1 {
+                ui.collapsing("Ширина ярусів", |ui| {
+                    ui.small(
+                        "Додавайте й прибирайте ромби попарно. Центр силянки залишається на місці.",
+                    );
+                    for (i, tier) in rows.iter_mut().enumerate().skip(1) {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("Ярус {}", i + 1));
+                            let width = tier.width(*neck);
+                            if ui.add_enabled(width > 2, Button::new("−2")).clicked() {
+                                tier.pairs -= 1;
+                            }
+                            ui.strong(tier.width(*neck).to_string());
+                            if ui.add_enabled(width <= 58, Button::new("+2")).clicked() {
+                                tier.pairs += 1;
+                            }
+                            if ui.small_button("Як угорі").clicked() {
+                                tier.pairs = 0;
+                            }
+                        });
+                    }
+                });
+            }
         }
         ui.collapsing("Розмір за зразком", |ui| {
             self.sizing.show(ui, &mut draft)
@@ -248,11 +312,6 @@ impl Studio {
         self.change_construction(draft, curved);
         self.construction.dragging =
             (changed || self.construction.dragging) && ui.input(|i| i.pointer.primary_down());
-        if self.editor.previewing() && ui.button("Повернутися до малюнка").clicked()
-        {
-            self.editor.cancel_preview();
-            self.construction = History::default();
-        }
         if !self.editor.previewing() {
             if matches!(self.editor.grid(), Grid::Tiers(..)) {
                 ui.horizontal(|ui| {
@@ -274,31 +333,51 @@ impl Studio {
                 self.editor.clear_colors();
             }
         }
-        let extend = self.editor.can_extend();
-        let action = if extend {
-            "Додати до малюнка"
-        } else {
-            if self.editor.previewing() {
-                "Створити за параметрами"
-            } else if matches!(self.editor.grid(), Grid::Tiers(..)) {
-                "Нова силянка · 5 ярусів"
-            } else {
-                if matches!(self.editor.grid(), Grid::Free(..)) {
-                    "Нове полотно · 48 × 32"
-                } else {
-                    "Новий гердан · 48 × 18"
-                }
-            }
+        ui.small("Колесо — масштаб. Пробіл і перетягування — рух схеми.");
+    }
+    fn construction_actions(&mut self, ui: &mut Ui) {
+        if !self.editor.previewing() {
+            let n = self.editor.colors().len();
+            let total = self.editor.points().len();
+            ui.horizontal(|ui| {
+                ui.label(bold(&format!("{n} із {total}"), 14.));
+                ui.small(format!("Вільно {}", total - n));
+            });
+            ui.add(
+                ProgressBar::new(n as f32 / total.max(1) as f32)
+                    .fill(WINE)
+                    .desired_height(6.),
+            );
+            return;
+        }
+        if ui.button("Повернутися до малюнка").clicked() {
+            self.editor.cancel_preview();
+            self.construction = History::default();
+            self.fit();
+            return;
+        }
+        let choice = self.preview_action();
+        let action = match choice {
+            Action::Crop { .. } => "Обрізати сітку",
+            Action::Extend => "Додати до малюнка",
+            Action::Replace => "Створити за параметрами",
         };
-        ui.label(
-            RichText::new(if extend {
-                "Наявні кольори збережуться"
-            } else {
-                "Нова сітка очистить малюнок"
-            })
-            .size(12.)
-            .color(MUTED),
-        );
+        if let Action::Crop { lost } = choice {
+            ui.colored_label(
+                WINE,
+                format!("Буде видалено {lost} зафарбованих бісерин. Ctrl+Z поверне їх."),
+            );
+        } else {
+            ui.label(
+                RichText::new(if choice == Action::Extend {
+                    "Наявні кольори збережуться"
+                } else {
+                    "Нова сітка очистить малюнок"
+                })
+                .size(12.)
+                .color(MUTED),
+            );
+        }
         if ui
             .add_sized(
                 [ui.available_width(), 36.],
@@ -308,23 +387,75 @@ impl Studio {
             )
             .clicked()
         {
-            if extend {
-                if self.editor.extend() {
-                    self.construction = History::default();
-                    crate::diagnostics::record("Розширено конструкцію");
+            let changed = match choice {
+                Action::Extend => self.editor.extend(),
+                Action::Crop { .. } => self.editor.crop(),
+                Action::Replace => {
+                    self.new_grid(None);
+                    return;
                 }
-            } else {
-                self.new_grid();
+            };
+            if changed {
+                self.construction = History::default();
+                crate::diagnostics::record("Змінено розмір конструкції");
             }
             self.fit();
         }
-        ui.separator();
+    }
+}
 
-        ui.strong(format!(
-            "Зафарбовано {} із {}",
-            self.editor.colors().len(),
-            self.editor.points().len()
-        ));
-        ui.small("Колесо — масштаб. Пробіл і перетягування — рух схеми.");
+fn remove_tier(rows: &mut Vec<Tier>, i: usize, neck: &mut i32) {
+    if rows.len() <= 1 || i >= rows.len() {
+        return;
+    }
+    let turn = rows.first().map_or(0, |t| t.turn);
+    rows.remove(i);
+    if let Some(t) = rows.first() {
+        let offset = t.pairs;
+        *neck = t.width(*neck);
+        for tier in rows.iter_mut() {
+            tier.pairs -= offset;
+        }
+    }
+    if let Some(t) = rows.first_mut() {
+        t.bridge = 0;
+        t.turn = turn;
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn undo_buttons_follow_the_active_history() {
+        let mut s = Studio::new();
+        assert_eq!(s.history_buttons(), (false, false));
+        s.change_construction(Grid::Loom(2, 2), false);
+        assert_eq!(s.history_buttons(), (true, false));
+        s.undo();
+        assert_eq!(s.history_buttons(), (false, true));
+        s.editor.accept();
+        assert_eq!(s.history_buttons(), (true, false));
+        s.undo();
+        assert_eq!(s.history_buttons(), (false, true));
+    }
+    #[test]
+    fn deleting_lower_tiers_keeps_the_top_turn() {
+        let mut rows = vec![
+            Tier {
+                size: 5,
+                pairs: 0,
+                turn: 2,
+                bridge: 0,
+            },
+            Tier::new(7, 3),
+            Tier::new(9, 1),
+        ];
+        let mut neck = 3;
+        remove_tier(&mut rows, 2, &mut neck);
+        assert_eq!(rows.first().map(|r| r.turn), Some(2));
+        remove_tier(&mut rows, 0, &mut neck);
+        assert_eq!(rows.first().map(|r| (r.turn, r.bridge)), Some((2, 0)));
+        remove_tier(&mut rows, 0, &mut neck);
+        assert_eq!(rows.len(), 1);
     }
 }
